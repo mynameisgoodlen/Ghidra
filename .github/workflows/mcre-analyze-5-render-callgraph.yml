@@ -1,0 +1,888 @@
+name: mcre-analyze-5-render-callgraph
+
+# Manual run only (Actions -> mcre-analyze-5-render-callgraph -> Run workflow).
+# Round 5: caller/callee tracing around the renderer and chunk-build paths.
+# Reuses Round 4 RTTI candidates, then uses Ghidra auto-analysis call references to trace incoming
+# callers (up to three edges), outgoing direct-call edges, and references to diagnostic anchor strings.
+# Produces decompiled caller chains and summaries. Static call graphs are NOT runtime frequency profiles.
+# Anchor strings are only treated as code evidence when Ghidra resolves actual references to them.
+#
+# Optional inputs for re-runs:
+#   extra      = extra function addresses to trace callers around, e.g. 0x073c1d00, 0x073a441c
+#   only_extra = true: trace only the extra addresses and skip built-in seeds
+on:
+  workflow_dispatch:
+    inputs:
+      extra:
+        description: 'Extra function addresses to trace (comma separated, e.g. 0x073c1d00,0x073a441c)'
+        required: false
+        default: ''
+        type: string
+      only_extra:
+        description: 'Trace only the extra addresses'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write analysis files
+        run: |
+          mkdir -p work out
+          cat > work/rtti.py <<'MCRE_EOF'
+          #!/usr/bin/env python3
+          """
+          rtti.py <lib.so> <outdir>
+
+          The game binary has no function names, but it keeps C++ RTTI. For every class in CLASSES this finds
+            type-name string -> typeinfo object -> vtable -> the virtual functions in it
+          and also the code that loads each vtable address (= the constructors / the place that picks the class).
+          Outputs: rtti.txt (readable), rtti_candidates.tsv (for TraceRenderCallGraph.java).
+          """
+          import os
+          import re
+          import struct
+          import sys
+
+          import numpy as np
+
+          # (substring of the mangled-less class name, how many constructor sites to keep)
+          CLASSES = [
+              # Main camera / frame submission
+              "LevelRendererCamera", "LevelRenderer", "FrameBuilder", "Renderers",
+              "RenderChunkGeometry", "RenderChunkGeometryDescription",
+              "RenderChunkOccludersDescription", "TerrainLayer", "TerrainLayerLOD",
+              "BufferResourceService",
+              # Chunk scheduling, construction, rebuild and upload
+              "LevelBuilder", "RenderChunkCoordinator", "ChunkBuildOrderPolicy",
+              "ChunkBuildOrderPolicyBase", "RenderChunkSorter", "RenderChunk",
+              "ChunkBuildTask", "ChunkBuilder", "ChunkSource", "ChunkView",
+              "ChunkVisibility", "VisibilityNodeTrackingData",
+              # Visibility / occlusion / culling (preserved from analyze3)
+              "LevelCullerBase", "LevelCullerCachedBase", "LevelCullerManhattan",
+              "LevelCullerDistanceFieldPerspective", "LevelCullerDistanceField",
+              "LevelCullerDistanceFieldOrthographic", "LevelCullerNone", "LevelCullerNoneAsync",
+              "LevelCullerShadow", "ActorIsVisibleTest", "ChunkOccluder", "BlockCullingGroup",
+              # Geometry generation and GPU-facing data
+              "BlockTessellator", "Tessellator", "Mesh", "MeshData",
+              "VertexBuffer", "VertexFormat", "GpuBuffer",
+          ]
+          CULLERS = ("LevelCuller",)
+          MAX_VFUNCS_CULLER = 20   # per culler class
+          MAX_VFUNCS_OTHER = 16    # per render / build / geometry class
+          MAX_CTOR_SITES = 4       # per class
+          MAX_ROWS = 240
+          ANCHOR_STRINGS = [
+              "LevelBuilder::scheduleChunkBuild",
+              "RenderChunkCoordinator::_launchVisibilityRebuild",
+              "RenderChunkGeometry::endRebuild",
+              "FrameBuilder::insert(RenderChunkGeometryDescription)",
+              "FrameBuilder::insert(RenderChunkOccludersDescription)",
+              "Renderers::_insertChunkLayer",
+              "Renderers::_renderChunkLayer",
+              "Level renderer camera - Render chunk occluders",
+              "ChunkOccluder",
+              "Render chunk occluders",
+          ]
+          SEEDS = [("SEED_LevelRendererCameraRender", 0x073bf4b4)]
+
+
+          def load_segments(path):
+              with open(path, "rb") as f:
+                  eh = f.read(52)
+                  phoff, = struct.unpack_from("<I", eh, 28)
+                  phentsize, phnum = struct.unpack_from("<HH", eh, 42)
+                  f.seek(phoff)
+                  segs = []
+                  for _ in range(phnum):
+                      ph = f.read(phentsize)
+                      t, off, va, _pa, fsz, msz, fl, _al = struct.unpack_from("<8I", ph, 0)
+                      if t == 1 and fsz:
+                          segs.append((off, va, fsz, fl))
+                  return segs
+
+
+          def sections(path):
+              with open(path, "rb") as f:
+                  d = f.read()
+              shoff, = struct.unpack_from("<I", d, 32)
+              shentsize, shnum, shstr = struct.unpack_from("<HHH", d, 46)
+              secs = []
+              for i in range(shnum):
+                  nm, ty, fl, addr, off, sz = struct.unpack_from("<6I", d, shoff + i * shentsize)
+                  secs.append((nm, addr, off, sz))
+              so = struct.unpack_from("<I", d, shoff + shstr * shentsize + 16)[0]
+              out = {}
+              for nm, addr, off, sz in secs:
+                  e = d.index(b"\0", so + nm)
+                  out[d[so + nm:e].decode()] = (addr, off, sz)
+              return out
+
+
+          def main():
+              lib, outdir = sys.argv[1], sys.argv[2]
+              os.makedirs(outdir, exist_ok=True)
+              segs = load_segments(lib)
+              size = os.path.getsize(lib)
+              mm = np.memmap(lib, dtype="u1", mode="r", shape=(size,))
+              raw = bytes(mm)          # ~240 MB, fine on a runner
+
+              def off2va(o):
+                  for so, sv, sf, _ in segs:
+                      if so <= o < so + sf:
+                          return sv + (o - so)
+                  return None
+
+              sec = sections(lib)
+              t_addr, t_off, t_sz = sec[".text"]
+              text_lo = t_addr
+              text_hi = sec[".plt"][0] + sec[".plt"][2]                      # .text ... .plt: where virtual functions live
+              data_segs = [(so, sv, sf) for so, sv, sf, fl in segs if fl & 2]   # writable = where vtables / typeinfo live
+
+              words = np.frombuffer(raw[: size & ~3], dtype="<u4")          # word at file offset 4*i
+
+              report, rows, vrows = [], [], []
+              ctor_targets = {}
+
+              # These strings are useful navigation anchors. Presence is not proof of a call site;
+              # Ghidra decompilation/vtable candidates below provide the code to inspect.
+              anchor_rows = []
+              for anchor in ANCHOR_STRINGS:
+                  needle = anchor.encode("utf-8")
+                  pos = raw.find(needle)
+                  if pos < 0:
+                      anchor_rows.append((anchor, "NOT_FOUND", ""))
+                  else:
+                      va = off2va(pos)
+                      anchor_rows.append((anchor, "FOUND", "0x%08x" % va if va is not None else "NO_LOAD_SEGMENT"))
+                      report.append("ANCHOR_STRING %s @ file+0x%x VA=%s" % (
+                          anchor, pos, "0x%08x" % va if va is not None else "unmapped"))
+
+              for cls in CLASSES:
+                  pat = re.compile(rb"(?<![0-9A-Za-z_])\d{1,3}" + re.escape(cls.encode()) + rb"\x00")
+                  names = [m.start() for m in pat.finditer(raw)]
+                  # exact class only: the digits must equal len(cls)
+                  names = [o for o in names if re.match(rb"\d+", raw[o:o + 4]).group(0) == str(len(cls)).encode()]
+                  report.append("== %s: %d type-name string(s)" % (cls, len(names)))
+                  for no in names[:3]:
+                      digits = len(re.match(rb"\d+", raw[no:no + 4]).group(0))
+                      name_va = off2va(no + digits - 0)  # the typeinfo __name points at the start of the mangled name
+                      name_va = off2va(no)
+                      # typeinfo objects hold a pointer to the name string (the pointer may carry the ARM "non-merge" bit)
+                      ti_idx = np.flatnonzero((words == name_va) | (words == (name_va | 0x80000000)))
+                      ti_idx = [i for i in ti_idx if any(so <= int(i) * 4 < so + sf for so, sv, sf in data_segs)]
+                      for ti in ti_idx[:4]:
+                          ti_off = int(ti) * 4
+                          ti_va = off2va(ti_off - 4)        # the typeinfo object starts one word before the name pointer
+                          if ti_va is None:
+                              continue
+                          vt_slots = [i for i in np.flatnonzero(words == ti_va)
+                                      if any(so <= int(i) * 4 < so + sf for so, sv, sf in data_segs)
+                                      and int(words[i - 1]) in (0, 0xFFFFFFF8, 0xFFFFFFFC, 0xFFFFFFF0, 0xFFFFFFE8, 0xFFFFFFE0, 0xFFFFFFF4, 0xFFFFFFEC)
+                                      and text_lo <= (int(words[i + 1]) & ~1) < text_hi]
+                          report.append("   name@0x%08x typeinfo@0x%08x  -> %d vtable slot(s)" % (name_va, ti_va, len(vt_slots)))
+                          for slot in vt_slots[:3]:
+                              slot_off = int(slot) * 4
+                              vt_va = off2va(slot_off - 4)  # vtable = [offset_to_top][typeinfo][virtual functions...]
+                              funcs = []
+                              lim = MAX_VFUNCS_CULLER if cls.startswith(CULLERS) else MAX_VFUNCS_OTHER
+                              for k in range(1, lim + 1):
+                                  w = int(words[slot + k]) if slot + k < words.size else 0
+                                  a = w & ~1
+                                  if text_lo <= a < text_hi:
+                                      funcs.append(w)
+                                  else:
+                                      break
+                              report.append("   vtable@0x%08x  %d virtual function(s): %s" % (
+                                  vt_va, len(funcs), " ".join("0x%08x" % f for f in funcs)))
+                              for i, w in enumerate(funcs):
+                                  vrows.append(("VT_%s_%02d" % (cls[:30], i), "T" if (w & 1) else "A", w & ~1))
+                              ctor_targets.setdefault(vt_va + 8, []).append(cls)
+                  report.append("")
+
+              # code that builds &vtable+8 position-independently:  ldr rX,[pc,#n] ; add rX,pc   (literal = target - (addr_of_add + 4))
+              if ctor_targets:
+                  n_h = t_sz // 2
+                  hh = np.frombuffer(raw[t_off: t_off + n_h * 2], dtype="<u2")
+                  ww = np.frombuffer(raw[t_off: t_off + (t_sz & ~3)], dtype="<u4")
+                  found = {t: [] for t in ctor_targets}
+                  CH = 1 << 22
+                  for c0 in range(0, ww.size, CH):
+                      w = ww[c0:c0 + CH].astype(np.int64)
+                      L = t_addr + 4 * (c0 + np.arange(w.size, dtype=np.int64))
+                      for t in ctor_targets:
+                          A = (t - w - 4) & 0xFFFFFFFF
+                          m = np.flatnonzero((A <= L) & (L - A <= 4100) & ((A & 1) == 0) & (A >= t_addr) & (A < t_addr + t_sz - 2))
+                          for k in m:
+                              a_ = int(A[k])
+                              if (int(hh[(a_ - t_addr) // 2]) & 0xFF78) == 0x4478:     # really an "add rX, pc"
+                                  found[t].append(a_)
+                  for t, classes in ctor_targets.items():
+                      hit = sorted(set(found[t]))
+                      for cls in sorted(set(classes)):
+                          report.append("code that builds &vtable+8 of %s (0x%08x): %d site(s): %s" % (
+                              cls, t, len(hit), " ".join("0x%08x" % x for x in hit[:12])))
+                          for j2, a_ in enumerate(hit[:MAX_CTOR_SITES]):
+                              rows.append(("CTOR_%s_%d" % (cls[:28], j2 + 1), "T", a_))
+
+              # start candidates for the constructor sites: walk back to a Thumb prologue (push {..,lr}); keep the 2 nearest
+              h16 = np.frombuffer(raw[: size & ~1], dtype="<u2")
+              final, seen = [], set()
+
+              def add(name, mode, site, start):
+                  if start in seen:
+                      return
+                  seen.add(start)
+                  final.append("%s\t%s\t0x%08x\t0x%08x\t0x%08x\t0x%08x" % (name, mode, site, start, start, start))
+
+              for name, addr in SEEDS:
+                  add(name, "T", addr, addr)
+              for name, mode, addr in rows:                      # constructor / selector sites first: they show who picks a culler
+                  lo = max(0, (addr - 0x6000) // 2)
+                  hi = addr // 2
+                  h = h16[lo:hi + 2].astype(np.int64)
+                  c16 = (h[:-1] & 0xFF00) == 0xB500
+                  c32 = (h[:-1] == 0xE92D) & ((h[1:] & 0x4000) != 0)
+                  idx = np.flatnonzero((c16 | c32)[: hi - lo])
+                  for i in idx[::-1][:2]:
+                      add(name, "T", addr, 2 * (lo + int(i)))
+              for name, mode, addr in vrows:                     # then the virtual functions themselves
+                  add(name, mode, addr, addr)
+              final = final[:MAX_ROWS]
+              with open(os.path.join(outdir, "rtti.txt"), "w") as fh:
+                  fh.write("\n".join(report) + "\n")
+              with open(os.path.join(outdir, "rtti_candidates.tsv"), "w") as fh:
+                  fh.write("name\tmode\tsite\tstart\tstring\ttarget\n" + "\n".join(final) + ("\n" if final else ""))
+              with open(os.path.join(outdir, "anchor_strings.tsv"), "w") as fh:
+                  fh.write("anchor\tstatus\tvirtual_address\n")
+                  for anchor, status, va in anchor_rows:
+                      fh.write("%s\t%s\t%s\n" % (anchor, status, va))
+              print("\n".join(report))
+              print("decompile rows: %d" % len(final))
+
+
+          if __name__ == "__main__":
+              main()
+          MCRE_EOF
+          cat > work/TraceRenderCallGraph.java <<'MCRE_EOF'
+          // Traces callers and outgoing call edges around renderer/chunk-build seed functions.
+          // Run after Ghidra auto-analysis so direct call references are available.
+          // Args: <outDir> <candidates.tsv> <anchor_strings.tsv>
+          //@category MCRE
+          
+          import java.io.BufferedReader;
+          import java.io.File;
+          import java.io.FileReader;
+          import java.io.FileWriter;
+          import java.io.PrintWriter;
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Comparator;
+          import java.util.Deque;
+          import java.util.HashMap;
+          import java.util.HashSet;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Set;
+          
+          import ghidra.app.decompiler.DecompInterface;
+          import ghidra.app.decompiler.DecompileOptions;
+          import ghidra.app.decompiler.DecompileResults;
+          import ghidra.app.script.GhidraScript;
+          import ghidra.program.model.address.Address;
+          import ghidra.program.model.listing.Function;
+          import ghidra.program.model.listing.FunctionManager;
+          import ghidra.program.model.listing.Instruction;
+          import ghidra.program.model.listing.InstructionIterator;
+          import ghidra.program.model.lang.Register;
+          import ghidra.program.model.symbol.Reference;
+          import ghidra.program.model.symbol.ReferenceIterator;
+          import ghidra.program.model.symbol.ReferenceManager;
+          
+          public class TraceRenderCallGraph extends GhidraScript {
+          
+              private static final int MAX_DEPTH = 2;
+              private static final int MAX_CALLERS_PER_TARGET = 24;
+              private static final int MAX_EXPANSIONS = 420;
+              private static final int MAX_EDGE_ROWS = 1800;
+              private static final int MAX_DECOMPILES = 180;
+              private static final int MAX_C_LINES = 1800;
+              private static final int MAX_INSNS = 100;
+          
+              private static class Seed {
+                  String label;
+                  Function function;
+                  long requested;
+                  Seed(String l, Function f, long r) { label = l; function = f; requested = r; }
+              }
+          
+              private static class Work {
+                  String seed;
+                  Function target;
+                  int depth;
+                  Work(String s, Function f, int d) { seed = s; target = f; depth = d; }
+              }
+          
+              private static class CallerRow {
+                  String seed;
+                  int depth;
+                  Function target;
+                  Function caller;
+                  Address callsite;
+                  String refType;
+                  CallerRow(String s, int d, Function t, Function c, Address a, String rt) {
+                      seed = s; depth = d; target = t; caller = c; callsite = a; refType = rt;
+                  }
+              }
+          
+              private final Map<Long, Function> functions = new LinkedHashMap<>();
+              private final Map<String, Seed> seeds = new LinkedHashMap<>();
+              private final List<CallerRow> callerRows = new ArrayList<>();
+              private final List<String[]> anchorRows = new ArrayList<>();
+              private final List<String[]> seedStatusRows = new ArrayList<>();
+              private final Set<String> seenRows = new HashSet<>();
+              private final Set<String> expanded = new HashSet<>();
+              private final Map<Long, Integer> incomingCounts = new HashMap<>();
+              private Address base;
+              private FunctionManager functionManager;
+              private ReferenceManager referenceManager;
+          
+              private long offset(Address address) {
+                  return address.subtract(base);
+              }
+          
+              private Address address(long value) {
+                  return base.add(value);
+              }
+          
+              private long parseHex(String value) {
+                  String v = value.trim().toLowerCase();
+                  if (v.startsWith("0x")) v = v.substring(2);
+                  return Long.parseUnsignedLong(v, 16);
+              }
+          
+              private String clean(String value) {
+                  if (value == null) return "";
+                  return value.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+              }
+          
+              private String off(Address a) {
+                  return String.format("0x%08x", offset(a));
+              }
+          
+              private boolean wantedSeed(String name) {
+                  if (name.startsWith("EXTRA_")) return true;
+                  if (name.startsWith("SEED_LevelRendererCameraRender")) return true;
+                  return name.startsWith("VT_LevelRendererCamera_") ||
+                         name.startsWith("VT_LevelRenderer_") ||
+                         name.startsWith("VT_RenderChunkCoordinator_") ||
+                         name.startsWith("VT_ChunkBuildOrderPolicy_") ||
+                         name.startsWith("VT_ChunkSource_") ||
+                         name.startsWith("VT_LevelCullerDistanceFieldPerspective_") ||
+                         name.startsWith("VT_LevelCullerDistanceFieldOrthog_") ||
+                         name.startsWith("VT_LevelCullerManhattan_") ||
+                         name.startsWith("VT_LevelCullerNoneAsync_") ||
+                         name.startsWith("CTOR_LevelRendererCamera_") ||
+                         name.startsWith("CTOR_RenderChunkCoordinator_") ||
+                         name.startsWith("CTOR_ChunkSource_");
+              }
+          
+              private Function resolveFunction(long requested, String mode) {
+                  Address candidate = address(requested & ~1L);
+                  Function f = functionManager.getFunctionAt(candidate);
+                  if (f == null) f = functionManager.getFunctionContaining(candidate);
+                  if (f != null) return f;
+          
+                  // Auto-analysis may miss a Thumb vtable target. Make one conservative local attempt.
+                  try {
+                      Register tmode = currentProgram.getRegister("TMode");
+                      if (tmode != null) {
+                          currentProgram.getProgramContext().setValue(tmode, candidate, candidate,
+                              java.math.BigInteger.valueOf("T".equals(mode) ? 1 : 0));
+                      }
+                      disassemble(candidate);
+                      f = functionManager.getFunctionAt(candidate);
+                      if (f == null) f = createFunction(candidate, null);
+                  } catch (Exception e) {
+                      println("resolve failed at " + candidate + ": " + e.getMessage());
+                  }
+                  if (f != null) return f;
+                  return null;
+              }
+          
+              private void addSeed(String label, Function f, long requested) {
+                  if (f == null) return;
+                  long entry = offset(f.getEntryPoint());
+                  functions.put(entry, f);
+                  String key = label + "|" + entry;
+                  seeds.putIfAbsent(key, new Seed(label, f, requested));
+              }
+          
+              private void loadCandidateSeeds(String path) throws Exception {
+                  try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+                      String line = br.readLine(); // header
+                      while ((line = br.readLine()) != null) {
+                          if (line.trim().isEmpty()) continue;
+                          String[] p = line.split("\t", -1);
+                          if (p.length < 4 || !wantedSeed(p[0])) continue;
+                          long requested;
+                          try { requested = parseHex(p[3]); }
+                          catch (Exception e) { continue; }
+                          Function f = resolveFunction(requested, p[1]);
+                          if (f == null) {
+                              seedStatusRows.add(new String[] { clean(p[0]), clean(p[1]),
+                                  String.format("0x%08x", requested), "", "", "UNRESOLVED" });
+                          } else {
+                              seedStatusRows.add(new String[] { clean(p[0]), clean(p[1]),
+                                  String.format("0x%08x", requested), off(f.getEntryPoint()),
+                                  clean(f.getName()), "RESOLVED" });
+                          }
+                          addSeed(p[0], f, requested);
+                      }
+                  }
+              }
+          
+              private void loadAnchorSeeds(String path) throws Exception {
+                  try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+                      br.readLine(); // header
+                      while (true) {
+                          String line = br.readLine();
+                          if (line == null) break;
+                          String[] p = line.split("\t", -1);
+                          if (p.length < 3 || !"FOUND".equals(p[1]) || p[2].isEmpty()) continue;
+                          long va;
+                          try { va = parseHex(p[2]); } catch (Exception e) { continue; }
+                          Address stringAddress = address(va);
+                          ReferenceIterator refs = referenceManager.getReferencesTo(stringAddress);
+                          int count = 0;
+                          while (refs.hasNext() && count < 30) {
+                              Reference ref = refs.next();
+                              Function f = functionManager.getFunctionContaining(ref.getFromAddress());
+                              String fn = f == null ? "<no-function>" : f.getName();
+                              anchorRows.add(new String[] { clean(p[0]), off(stringAddress),
+                                  off(ref.getFromAddress()), clean(ref.getReferenceType().toString()),
+                                  f == null ? "" : off(f.getEntryPoint()), clean(fn) });
+                              if (f != null) {
+                                  addSeed("ANCHORREF_" + p[0], f, offset(f.getEntryPoint()));
+                              }
+                              count++;
+                          }
+                      }
+                  }
+              }
+          
+              private void traceIncomingCallers() {
+                  Deque<Work> queue = new ArrayDeque<>();
+                  for (Seed s : seeds.values()) queue.add(new Work(s.label, s.function, 0));
+                  int expansions = 0;
+          
+                  while (!queue.isEmpty() && expansions < MAX_EXPANSIONS && callerRows.size() < MAX_EDGE_ROWS) {
+                      if (monitor.isCancelled()) break;
+                      Work w = queue.removeFirst();
+                      long targetOffset = offset(w.target.getEntryPoint());
+                      String workKey = w.seed + "|" + targetOffset + "|" + w.depth;
+                      if (!expanded.add(workKey)) continue;
+                      expansions++;
+          
+                      ReferenceIterator refs = referenceManager.getReferencesTo(w.target.getEntryPoint());
+                      int callersForTarget = 0;
+                      Set<Long> queuedCallers = new HashSet<>();
+                      while (refs.hasNext() && callersForTarget < MAX_CALLERS_PER_TARGET && callerRows.size() < MAX_EDGE_ROWS) {
+                          Reference ref = refs.next();
+                          if (!ref.getReferenceType().isCall()) continue;
+                          Address callsite = ref.getFromAddress();
+                          Function caller = functionManager.getFunctionContaining(callsite);
+                          if (caller == null) continue;
+                          long callerOffset = offset(caller.getEntryPoint());
+                          if (callerOffset == targetOffset) continue;
+          
+                          String rowKey = w.seed + "|" + w.depth + "|" + targetOffset + "|" + callerOffset + "|" + offset(callsite);
+                          if (seenRows.add(rowKey)) {
+                              callerRows.add(new CallerRow(w.seed, w.depth + 1, w.target, caller,
+                                  callsite, ref.getReferenceType().toString()));
+                              incomingCounts.put(targetOffset, incomingCounts.getOrDefault(targetOffset, 0) + 1);
+                              functions.put(callerOffset, caller);
+                          }
+                          callersForTarget++;
+          
+                          if (w.depth < MAX_DEPTH && queuedCallers.add(callerOffset)) {
+                              queue.addLast(new Work(w.seed, caller, w.depth + 1));
+                          }
+                      }
+                  }
+                  println("caller trace expansions=" + expansions + " caller rows=" + callerRows.size() +
+                          " unique functions=" + functions.size());
+              }
+          
+              private void writeTsv(File file, String header, List<String> rows) throws Exception {
+                  try (PrintWriter pw = new PrintWriter(new FileWriter(file))) {
+                      pw.println(header);
+                      for (String row : rows) pw.println(row);
+                  }
+              }
+          
+              private void writeResults(File outDir) throws Exception {
+                  List<String> statusOut = new ArrayList<>();
+                  for (String[] r : seedStatusRows) statusOut.add(String.join("\t", r));
+                  writeTsv(new File(outDir, "seed_resolution.tsv"),
+                      "seed_label\tmode\trequested_offset\tresolved_function_offset\tfunction_name\tstatus", statusOut);
+          
+                  List<String> seedOut = new ArrayList<>();
+                  for (Seed s : seeds.values()) {
+                      seedOut.add(clean(s.label) + "\t0x" + String.format("%08x", s.requested) + "\t" +
+                          off(s.function.getEntryPoint()) + "\t" + clean(s.function.getName()) + "\t" +
+                          s.function.getBody().getNumAddresses());
+                  }
+                  writeTsv(new File(outDir, "seeds.tsv"),
+                      "seed_label\trequested_offset\tresolved_function_offset\tfunction_name\tfunction_size", seedOut);
+          
+                  List<String> callerOut = new ArrayList<>();
+                  for (CallerRow r : callerRows) {
+                      callerOut.add(clean(r.seed) + "\t" + r.depth + "\t" + off(r.target.getEntryPoint()) + "\t" +
+                          off(r.caller.getEntryPoint()) + "\t" + off(r.callsite) + "\t" + clean(r.target.getName()) + "\t" +
+                          clean(r.caller.getName()) + "\t" + clean(r.refType) + "\t" +
+                          r.target.getBody().getNumAddresses() + "\t" + r.caller.getBody().getNumAddresses());
+                  }
+                  writeTsv(new File(outDir, "callers.tsv"),
+                      "seed_label\tdepth\ttarget_offset\tcaller_offset\tcallsite_offset\ttarget_name\tcaller_name\tref_type\ttarget_size\tcaller_size", callerOut);
+          
+                  List<String> anchorOut = new ArrayList<>();
+                  for (String[] r : anchorRows) {
+                      anchorOut.add(String.join("\t", r));
+                  }
+                  writeTsv(new File(outDir, "anchor_xrefs.tsv"),
+                      "anchor\tstring_offset\treference_from\treference_type\tfunction_offset\tfunction_name", anchorOut);
+          
+                  // Outgoing direct-call edges from all seeds and callers discovered above.
+                  List<String> edgeOut = new ArrayList<>();
+                  Set<String> edgeSeen = new HashSet<>();
+                  List<Function> outgoingSources = new ArrayList<>(functions.values());
+                  for (Function f : outgoingSources) {
+                      InstructionIterator it = currentProgram.getListing().getInstructions(f.getBody(), true);
+                      while (it.hasNext() && edgeOut.size() < MAX_EDGE_ROWS) {
+                          Instruction ins = it.next();
+                          for (Reference ref : referenceManager.getReferencesFrom(ins.getAddress())) {
+                              if (!ref.getReferenceType().isCall()) continue;
+                              Function callee = functionManager.getFunctionAt(ref.getToAddress());
+                              if (callee == null) callee = functionManager.getFunctionContaining(ref.getToAddress());
+                              if (callee == null) continue;
+                              String key = offset(f.getEntryPoint()) + "|" + offset(callee.getEntryPoint()) + "|" + offset(ins.getAddress());
+                              if (!edgeSeen.add(key)) continue;
+                              functions.putIfAbsent(offset(callee.getEntryPoint()), callee);
+                              edgeOut.add(off(f.getEntryPoint()) + "\t" + clean(f.getName()) + "\t" +
+                                  off(callee.getEntryPoint()) + "\t" + clean(callee.getName()) + "\t" +
+                                  off(ins.getAddress()) + "\t" + clean(ref.getReferenceType().toString()));
+                          }
+                      }
+                  }
+                  writeTsv(new File(outDir, "call_edges.tsv"),
+                      "caller_offset\tcaller_name\tcallee_offset\tcallee_name\tcallsite_offset\tref_type", edgeOut);
+          
+                  DecompInterface decomp = new DecompInterface();
+                  decomp.setOptions(new DecompileOptions());
+                  decomp.openProgram(currentProgram);
+                  List<Function> toDump = new ArrayList<>(functions.values());
+                  Collections.sort(toDump, new Comparator<Function>() {
+                      @Override public int compare(Function a, Function b) {
+                          int ca = incomingCounts.getOrDefault(offset(a.getEntryPoint()), 0);
+                          int cb = incomingCounts.getOrDefault(offset(b.getEntryPoint()), 0);
+                          if (ca != cb) return Integer.compare(cb, ca);
+                          return Long.compare(offset(a.getEntryPoint()), offset(b.getEntryPoint()));
+                      }
+                  });
+                  if (toDump.size() > MAX_DECOMPILES) toDump = new ArrayList<>(toDump.subList(0, MAX_DECOMPILES));
+          
+                  List<String> decIndex = new ArrayList<>();
+                  File decDir = new File(outDir, "decompiled");
+                  decDir.mkdirs();
+                  int dumped = 0;
+                  for (Function f : toDump) {
+                      if (monitor.isCancelled()) break;
+                      DecompileResults result = decomp.decompileFunction(f, 45, monitor);
+                      String code = result != null && result.decompileCompleted()
+                          ? result.getDecompiledFunction().getC()
+                          : "DECOMPILE FAILED: " + (result == null ? "null result" : result.getErrorMessage());
+                      String fname = String.format("fn_%08x.txt", offset(f.getEntryPoint()));
+                      File target = new File(decDir, fname);
+                      try (PrintWriter pw = new PrintWriter(new FileWriter(target))) {
+                          pw.println("function: " + f.getName());
+                          pw.println("entry_file_offset: " + off(f.getEntryPoint()));
+                          pw.println("size_bytes: " + f.getBody().getNumAddresses());
+                          pw.println("incoming_call_refs_in_trace: " + incomingCounts.getOrDefault(offset(f.getEntryPoint()), 0));
+                          pw.println();
+                          pw.println("---- first instructions ----");
+                          InstructionIterator it = currentProgram.getListing().getInstructions(f.getBody(), true);
+                          int n = 0;
+                          while (it.hasNext() && n++ < MAX_INSNS) {
+                              Instruction ins = it.next();
+                              pw.printf("%08x: %s%n", offset(ins.getAddress()), ins.toString());
+                          }
+                          pw.println();
+                          pw.println("---- decompiled C ----");
+                          String[] lines = code.split("\n");
+                          for (int i = 0; i < lines.length && i < MAX_C_LINES; i++) pw.println(lines[i]);
+                          if (lines.length > MAX_C_LINES) pw.println("... truncated; full function in Ghidra project");
+                      }
+                      decIndex.add(off(f.getEntryPoint()) + "\t" + clean(f.getName()) + "\t" +
+                          f.getBody().getNumAddresses() + "\t" + incomingCounts.getOrDefault(offset(f.getEntryPoint()), 0) + "\t" + fname);
+                      dumped++;
+                  }
+                  decomp.dispose();
+                  writeTsv(new File(outDir, "decompile_index.tsv"),
+                      "function_offset\tfunction_name\tfunction_size\tincoming_call_refs\tfile", decIndex);
+          
+                  try (PrintWriter pw = new PrintWriter(new FileWriter(new File(outDir, "trace_stats.txt")))) {
+                      pw.println("resolved_seeds=" + seeds.size());
+                      pw.println("caller_rows=" + callerRows.size());
+                      pw.println("unique_functions_including_outgoing_callees=" + functions.size());
+                      pw.println("outgoing_call_edges=" + edgeOut.size());
+                      pw.println("anchor_xrefs=" + anchorRows.size());
+                      pw.println("decompiled_functions=" + dumped);
+                      pw.println("max_incoming_depth=" + (MAX_DEPTH + 1));
+                      pw.println("NOTE: static call references show possible call relationships, not runtime frequency or frame cost.");
+                  }
+              }
+          
+              @Override
+              public void run() throws Exception {
+                  String[] args = getScriptArgs();
+                  if (args.length < 3) throw new IllegalArgumentException("Args: <outDir> <candidates.tsv> <anchor_strings.tsv>");
+                  File outDir = new File(args[0]);
+                  outDir.mkdirs();
+                  base = currentProgram.getImageBase();
+                  functionManager = currentProgram.getFunctionManager();
+                  referenceManager = currentProgram.getReferenceManager();
+          
+                  println("program=" + currentProgram.getName() + " imageBase=" + base);
+                  loadCandidateSeeds(args[1]);
+                  loadAnchorSeeds(args[2]);
+                  println("resolved seed records=" + seeds.size());
+                  traceIncomingCallers();
+                  writeResults(outDir);
+                  println("call graph trace complete: " + outDir.getAbsolutePath());
+              }
+          }
+          MCRE_EOF
+
+      - name: Verify the files arrived intact
+        run: |
+          cat > work/MANIFEST.sha <<'MCRE_EOF'
+          96651b80d224144b1d06dc687f74fe2fe3a5dfc863162c4d9d64455ed7877623  work/rtti.py
+          0b5e012ad4870c28cfef224b81f475a355aea3884b6a64771ab264d6d2a07f4d  work/TraceRenderCallGraph.java
+          MCRE_EOF
+          sha256sum -c work/MANIFEST.sha || { echo "An embedded analysis script failed its integrity check; check the YAML was pasted completely."; exit 1; }
+
+      - name: Find and unpack the library
+        run: |
+          set -eu
+          EXPECT_SHA="${EXPECT_SHA:-629c94e3d8a67f6f6de8296e9ebe9739cddbe4adc7e64ff699f32b289c82685b}"
+          command -v 7z >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full; }
+          FIRST="$(find . -path ./.git -prune -o -type f -name '*.7z.001' -print | sort | head -n 1)"
+          if [ -z "$FIRST" ]; then FIRST="$(find . -path ./.git -prune -o -type f -name '*.7z' -print | sort | head -n 1)"; fi
+          if [ -z "$FIRST" ]; then
+            echo "No .7z / .7z.001 file found. Files over 1 MB in the repo:"
+            find . -path ./.git -prune -o -type f -size +1M -print | head -n 50
+            exit 1
+          fi
+          echo "first part: $FIRST"
+          mkdir -p work/lib
+          7z x -y -owork/lib "$FIRST" > work/7z.log 2>&1 || { tail -n 20 work/7z.log; echo "7z failed"; exit 1; }
+          LIB="$(find work/lib -type f -name 'libminecraftpe.so' | head -n 1)"
+          if [ -z "$LIB" ]; then LIB="$(find work/lib -type f -printf '%s %p\n' | sort -rn | head -n 1 | cut -d' ' -f2-)"; fi
+          [ -n "$LIB" ] || { echo "nothing came out of the archive"; exit 1; }
+          echo "$EXPECT_SHA  $LIB" | sha256sum -c - || { echo "This is not the library build we expect (1.26.62.1)"; exit 1; }
+          echo "LIB=$PWD/$LIB" >> "$GITHUB_ENV"
+
+      - name: Find renderer, chunk-build, culling and tessellation classes (RTTI -> vtables -> constructors)
+        timeout-minutes: 40
+        run: |
+          set -eu
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install -q numpy
+          python work/rtti.py "$LIB" out/rtti 2>&1 | tee out/rtti.log | cut -c1-220
+          test -s out/rtti/rtti_candidates.tsv
+
+      - name: Build the caller-trace seed list
+        env:
+          EXTRA: ${{ inputs.extra }}
+          ONLY_EXTRA: ${{ inputs.only_extra }}
+        run: |
+          set -eu
+          {
+            printf 'name\tmode\tsite\tstart\tstring\ttarget\n'
+            for a in $(printf '%s' "$EXTRA" | tr ',;' '  '); do
+              if printf '%s' "$a" | grep -Eq '^0x[0-9a-fA-F]{1,8}$'; then
+                v=$(( a & ~1 ))
+                printf 'EXTRA_%08x\tT\t0x%08x\t0x%08x\t0x%08x\t0x%08x\n' "$v" "$v" "$v" "$v" "$v"
+              else
+                echo "ignored (not a hex address): $a" >&2
+              fi
+            done
+            if [ "$ONLY_EXTRA" != "true" ]; then tail -n +2 out/rtti/rtti_candidates.tsv; fi
+          } > work/candidates_all.tsv
+          cp work/candidates_all.tsv out/
+          echo "functions to decompile: $(( $(wc -l < work/candidates_all.tsv) - 1 ))"
+
+      - name: JDK for Ghidra
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Ghidra - analyze binary and trace render call chains
+        timeout-minutes: 145
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          java -version 2>&1 | head -n 2
+          URL="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                 https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest \
+                 | jq -r '.assets[].browser_download_url' | grep -E 'ghidra_[0-9.]+_PUBLIC_[0-9]+\.zip$' | head -n 1)"
+          echo "Ghidra: $URL"
+          curl -fsSL -o ghidra.zip "$URL"
+          mkdir -p gh && unzip -q ghidra.zip -d gh
+          GH="$(ls -d gh/ghidra_*_PUBLIC | head -n 1)"
+          MEM_G="$(awk '/MemTotal/ { g=int($2*0.75/1048576); if (g<4) g=4; print g }' /proc/meminfo)"
+          sed -i "s/^MAXMEM=.*/MAXMEM=${MEM_G}G/" "$GH/support/analyzeHeadless"
+          mkdir -p ghproj out/callgraph
+          "$GH/support/analyzeHeadless" "$PWD/ghproj" mc -import "$LIB" -overwrite -analysisTimeoutPerFile 5400 -max-cpu 4 \
+              -scriptPath "$PWD/work" \
+              -postScript TraceRenderCallGraph.java "$PWD/out/callgraph" "$PWD/work/candidates_all.tsv" "$PWD/out/rtti/anchor_strings.tsv" \
+              2>&1 | tee out/ghidra.log | tail -n 60
+
+      - name: Summarize caller chains and likely render entry paths
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import csv
+          from collections import defaultdict
+          from pathlib import Path
+
+          root = Path("out/callgraph")
+          def read_tsv(name):
+              p = root / name
+              if not p.exists():
+                  return []
+              with p.open(errors="replace", newline="") as f:
+                  return list(csv.DictReader(f, delimiter="\t"))
+
+          seeds = read_tsv("seeds.tsv")
+          seed_status = read_tsv("seed_resolution.tsv")
+          callers = read_tsv("callers.tsv")
+          edges = read_tsv("call_edges.tsv")
+          anchors = read_tsv("anchor_xrefs.tsv")
+          decomp = read_tsv("decompile_index.tsv")
+
+          target_callers = defaultdict(set)
+          for r in callers:
+              key = (r.get("seed_label", ""), r.get("target_offset", ""), r.get("target_name", ""))
+              target_callers[key].add(r.get("caller_offset", ""))
+          target_stats = sorted(
+              ((len(v), k[0], k[1], k[2]) for k, v in target_callers.items()), reverse=True
+          )
+
+          md = [
+              "# Round 5 — renderer and chunk-build caller tracing", "",
+              "This report is based on Ghidra static analysis and direct call references. It is not a runtime profile, does not measure call frequency, and does not prove any candidate improves FPS when patched.", "",
+              "## Run summary", "",
+              f"- Resolved seed records: **{len(seeds)}**",
+              f"- Seed candidates resolved: **{sum(1 for r in seed_status if r.get('status') == 'RESOLVED')}**",
+              f"- Seed candidates unresolved: **{sum(1 for r in seed_status if r.get('status') != 'RESOLVED')}**",
+              f"- Incoming caller-reference rows: **{len(callers)}**",
+              f"- Outgoing direct-call edges: **{len(edges)}**",
+              f"- Diagnostic anchor xrefs: **{len(anchors)}**",
+              f"- Decompiled functions: **{len(decomp)}**", "",
+              "## Targets with the most distinct callers in this trace", ""
+          ]
+          if target_stats:
+              for n, label, off, name in target_stats[:60]:
+                  md.append(f"- **{n} distinct caller(s)** → `{name}` at `{off}` (seed: `{label}`)")
+          else:
+              md.append("No incoming direct-call references were found. Check `ghidra.log`, seed resolution, and the imported binary's analysis status.")
+
+          md += ["", "## Direct callers of the main render / scheduling seeds", ""]
+          selected = [r for r in callers if r.get("depth") == "1"]
+          selected.sort(key=lambda r: (r.get("seed_label", ""), r.get("caller_offset", ""), r.get("callsite_offset", "")))
+          if selected:
+              for r in selected[:180]:
+                  md.append(f"- `{r.get('seed_label')}`: `{r.get('caller_name')}` at `{r.get('caller_offset')}` calls `{r.get('target_name')}` at `{r.get('target_offset')}` (callsite `{r.get('callsite_offset')}`)")
+          else:
+              md.append("No direct caller rows were emitted.")
+
+          md += ["", "## Diagnostic string references", ""]
+          if anchors:
+              for r in anchors[:100]:
+                  where = r.get("function_offset") or r.get("reference_from")
+                  md.append(f"- `{r.get('anchor')}` at `{r.get('string_offset')}` referenced from `{r.get('function_name') or '<no-function>'}` at `{where}` ({r.get('reference_type')})")
+          else:
+              md.append("No Ghidra xrefs to the diagnostic anchor strings were found.")
+
+          md += [
+              "", "## How to use the results", "",
+              "1. Inspect the direct callers of `SEED_LevelRendererCameraRender` first; determine which caller is on the recurring frame path.",
+              "2. Follow caller chains for `RenderChunkCoordinator` and `ChunkBuildOrderPolicy` to locate update and scheduling entry points.",
+              "3. Inspect functions referencing `LevelBuilder::scheduleChunkBuild` and `RenderChunkCoordinator::_launchVisibilityRebuild`; verify whether they execute on the render thread or worker threads.",
+              "4. Compare these static paths against the `rfgpt-1` measurements before choosing an optimization.",
+              "5. All offsets belong to the exact imported ELF. Verify SHA-256 / Build ID before reusing any address.", "",
+              "## Interpretation cautions", "",
+              "- A function with many callers is not necessarily expensive; it may be a small utility.",
+              "- A large function is not necessarily hot; it may run only when a chunk loads or a setting changes.",
+              "- Indirect calls, virtual dispatch, callbacks, and function pointers may be missing from the direct-call graph.",
+              "- Functions without incoming xrefs may still be called indirectly or through a vtable.",
+              "- No function should be hooked based on this report alone."
+          ]
+          Path("out/CALLCHAIN_TRIAGE.md").write_text("\n".join(md) + "\n")
+          print("call-chain report written; caller rows:", len(callers), "direct edges:", len(edges))
+          PY
+
+      - name: Bundle everything into one file
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, os
+          out = []
+          def add(title, path, limit=None):
+              if not os.path.exists(path):
+                  return
+              out.append("\n" + "#" * 100 + "\n# " + title + "\n" + "#" * 100 + "\n")
+              lines = open(path, errors="replace").read().split("\n")
+              if limit and len(lines) > limit:
+                  lines = lines[:limit] + ["... (cut here; full file is in callgraph/decompiled/)"]
+              out.append("\n".join(lines))
+          add("Caller-chain triage", "out/CALLCHAIN_TRIAGE.md")
+          add("Trace statistics", "out/callgraph/trace_stats.txt")
+          add("Seed resolution", "out/callgraph/seed_resolution.tsv")
+          add("Resolved seeds", "out/callgraph/seeds.tsv")
+          add("Incoming caller references", "out/callgraph/callers.tsv")
+          add("Outgoing call edges", "out/callgraph/call_edges.tsv")
+          add("Diagnostic string xrefs", "out/callgraph/anchor_xrefs.tsv")
+          add("Decompile index", "out/callgraph/decompile_index.tsv")
+          add("Previous Round 4 static shortlist", "out/FPS_HOTSPOT_TRIAGE.md")
+          add("RTTI string anchors", "out/rtti/anchor_strings.tsv")
+          add("RTTI class and vtable report", "out/rtti/rtti.txt")
+          add("Ghidra log", "out/ghidra.log", 300)
+          for p in sorted(glob.glob("out/callgraph/decompiled/*.txt")):
+              add(os.path.basename(p), p, 450)
+          open("out/ALL_RENDER_CALLCHAINS.txt", "w").write("\n".join(out) + "\n")
+          print("ALL_RENDER_CALLCHAINS.txt:", os.path.getsize("out/ALL_RENDER_CALLCHAINS.txt"), "bytes")
+          PY
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcre5-render-callgraph-results
+          path: out/
+          if-no-files-found: warn
