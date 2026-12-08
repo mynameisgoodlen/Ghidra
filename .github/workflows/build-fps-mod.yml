@@ -279,7 +279,6 @@ jobs:
           FnEglSwapInterval         orig_eglSwapInterval         = nullptr;
           FnEglMakeCurrent          orig_eglMakeCurrent          = nullptr;
           FnEglDestroyContext       orig_eglDestroyContext       = nullptr;
-          FnEglGetProcAddress       orig_eglGetProcAddress       = nullptr;
 
           FnSwappyGLInit            orig_SwappyGL_init           = nullptr;
           FnSwappyGLSwap            orig_SwappyGL_swap           = nullptr;
@@ -428,7 +427,7 @@ jobs:
 
           static void probe_discard_ext() {
               if (g_discardProbed.exchange(true, std::memory_order_acq_rel)) return;
-              FnEglGetProcAddress gpa = orig_eglGetProcAddress ? orig_eglGetProcAddress : eglGetProcAddress;
+              auto gpa = reinterpret_cast<FnEglGetProcAddress>(dlsym(RTLD_DEFAULT, "eglGetProcAddress"));
               if (gpa) {
                   auto fn = reinterpret_cast<FnGlDiscardFramebufferEXT>(gpa("glDiscardFramebufferEXT"));
                   g_discardFramebufferEXT.store(fn, std::memory_order_release);
@@ -827,7 +826,6 @@ jobs:
               {"eglSwapInterval",                reinterpret_cast<void*>(hook_eglSwapInterval),                reinterpret_cast<void**>(&orig_eglSwapInterval),         false},
               {"eglMakeCurrent",                 reinterpret_cast<void*>(hook_eglMakeCurrent),                 reinterpret_cast<void**>(&orig_eglMakeCurrent),          false},
               {"eglDestroyContext",              reinterpret_cast<void*>(hook_eglDestroyContext),              reinterpret_cast<void**>(&orig_eglDestroyContext),       false},
-              {"eglGetProcAddress",              reinterpret_cast<void*>(eglGetProcAddress),                   reinterpret_cast<void**>(&orig_eglGetProcAddress),       false},
               {"SwappyGL_init",                  reinterpret_cast<void*>(hook_SwappyGL_init),                  reinterpret_cast<void**>(&orig_SwappyGL_init),           false},
               {"SwappyGL_swap",                  reinterpret_cast<void*>(hook_SwappyGL_swap),                  reinterpret_cast<void**>(&orig_SwappyGL_swap),           false},
               {"SwappyGL_setAutoSwapInterval",   reinterpret_cast<void*>(hook_SwappyGL_setAutoSwapInterval),   reinterpret_cast<void**>(&orig_SwappyGL_setAutoSwap),    false},
