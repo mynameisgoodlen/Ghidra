@@ -1,0 +1,231 @@
+name: Deep Binary Analysis
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deep-analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq binutils-arm-linux-gnueabi p7zip-full python3-pip zip
+          pip3 install -q pyelftools
+
+      - name: Extract libminecraftpe.so
+        run: |
+          mkdir -p work out
+          7z x -owork/ libminecraftpe.7z.001
+          ls -lh work/libminecraftpe.so
+
+      - name: Run PLT/GLES2/bgfx/CPU deep analysis
+        run: |
+          cat << 'PYEOF' > analyze.py
+          import subprocess, re, struct, os
+          from elftools.elf.elffile import ELFFile
+
+          SO = "work/libminecraftpe.so"
+          with open(SO, "rb") as f:
+              elf = ELFFile(f)
+              sections = {s.name: (s['sh_addr'], s['sh_offset'], s['sh_size']) for s in elf.iter_sections()}
+              print("=== KEY SECTIONS ===")
+              for name in ['.plt', '.text', '.rodata', '.got', '.got.plt', '.rel.plt', '.rel.dyn', '.dynsym']:
+                  if name in sections:
+                      a, o, sz = sections[name]
+                      print(f"{name:12s} addr=0x{a:08x} off=0x{o:08x} size=0x{sz:08x} ({sz/1024/1024:.2f} MB)")
+
+              # Map rel.plt entries to symbol names
+              relplt = elf.get_section_by_name('.rel.plt')
+              dynsym = elf.get_section_by_name('.dynsym')
+              plt_sec = elf.get_section_by_name('.plt')
+              got_to_sym = {}
+              if relplt and dynsym:
+                  for rel in relplt.iter_relocations():
+                      sym = dynsym.get_symbol(rel['r_info_sym'])
+                      got_to_sym[rel['r_offset']] = sym.name
+
+          # 1. Disassemble .plt to map PLT stub address -> symbol name
+          plt_out = subprocess.check_output(["arm-linux-gnueabi-objdump", "-d", "-j", ".plt", SO], text=True)
+          plt_stubs = {}
+          cur_stub = None
+          for line in plt_out.splitlines():
+              m = re.match(r"^\s*([0-9a-f]+):\s+([0-9a-f]+)\s+(.*)$", line)
+              if not m:
+                  continue
+              addr = int(m.group(1), 16)
+              ins = m.group(3)
+              # ARM PLT stub pattern: add ip, pc, #... ; add ip, ip, #... ; ldr pc, [ip, #...]!
+              if "add\tip, pc" in ins:
+                  cur_stub = addr
+              m_ref = re.search(r";\s*([0-9a-f]+)\s+<([^>]+)>", line)
+              if m_ref and cur_stub is not None:
+                  sym_name = m_ref.group(2).split('@')[0]
+                  plt_stubs[cur_stub] = sym_name
+                  cur_stub = None
+
+          # Fallback: parse objdump -d -j .plt header labels like "01234567 <glDrawElements@plt>:"
+          for line in plt_out.splitlines():
+              m = re.match(r"^([0-9a-f]+)\s+<([^@>]+)@plt>:", line)
+              if m:
+                  plt_stubs[int(m.group(1), 16)] = m.group(2)
+
+          gl_plt = {a: n for a, n in plt_stubs.items() if re.match(r"^(gl|egl)[A-Z]", n)}
+          sys_plt = {a: n for a, n in plt_stubs.items() if any(k in n for k in ["pthread", "sched_", "sysconf", "nanosleep", "usleep", "clock_gettime", "prctl", "dlopen", "dlsym", "mmap", "malloc", "ANativeWindow", "AChoreographer"])}
+
+          with open("out/gl_plt.txt", "w") as out:
+              for a, n in sorted(gl_plt.items(), key=lambda x: x[1]):
+                  out.write(f"0x{a:08x} {n}\n")
+          with open("out/sys_plt.txt", "w") as out:
+              for a, n in sorted(sys_plt.items(), key=lambda x: x[1]):
+                  out.write(f"0x{a:08x} {n}\n")
+
+          # 2. Scan .text for Thumb-2 BL/BLX calls targeting gl_plt and key sys_plt
+          # Using direct binary decode of Thumb-2 BL (F000 D000) / BLX (F000 C000) & ARM BL/BLX for speed
+          with open(SO, "rb") as f:
+              text_addr, text_off, text_size = sections['.text']
+              f.seek(text_off)
+              text_bytes = f.read(text_size)
+
+          target_set = set(gl_plt.keys()) | set(sys_plt.keys())
+          xrefs = {a: [] for a in target_set}
+
+          # Fast Thumb-2 BL/BLX scan (32-bit instructions aligned to 2 bytes)
+          n = len(text_bytes) - 3
+          mv = memoryview(text_bytes)
+          for i in range(0, n, 2):
+              hw1 = mv[i] | (mv[i+1] << 8)
+              if (hw1 & 0xF800) == 0xF000:
+                  hw2 = mv[i+2] | (mv[i+3] << 8)
+                  if (hw2 & 0xD000) == 0xC000:  # BL or BLX
+                      S = (hw1 >> 10) & 1
+                      imm10 = hw1 & 0x3FF
+                      J1 = (hw2 >> 13) & 1
+                      J2 = (hw2 >> 11) & 1
+                      I1 = (~(J1 ^ S)) & 1
+                      I2 = (~(J2 ^ S)) & 1
+                      is_blx = ((hw2 >> 12) & 1) == 0
+                      pc = text_addr + i + 4
+                      if is_blx:
+                          imm10L = (hw2 >> 1) & 0x3FF
+                          off = (S << 24) | (I1 << 23) | (I2 << 22) | (imm10 << 12) | (imm10L << 2)
+                          if S:
+                              off -= (1 << 25)
+                          tgt = (pc & ~3) + off
+                      else:
+                          imm11 = hw2 & 0x7FF
+                          off = (S << 24) | (I1 << 23) | (I2 << 22) | (imm10 << 12) | (imm11 << 1)
+                          if S:
+                              off -= (1 << 25)
+                          tgt = pc + off
+                      if tgt in target_set:
+                          xrefs[tgt].append(text_addr + i)
+
+          # Also check ARM BL/BLX (4-byte aligned)
+          for i in range(0, n, 4):
+              w = struct.unpack_from("<I", text_bytes, i)[0]
+              top = (w >> 24) & 0xFF
+              if top in (0xEB, 0xFA, 0xFB):
+                  imm24 = w & 0xFFFFFF
+                  if imm24 & 0x800000:
+                      imm24 -= 0x1000000
+                  h = ((w >> 24) & 1) << 1 if top in (0xFA, 0xFB) else 0
+                  tgt = (text_addr + i + 8) + (imm24 << 2) + h
+                  if tgt in target_set:
+                      xrefs[tgt].append(text_addr + i)
+
+          # Save XREF counts
+          with open("out/gl_xrefs.txt", "w") as out:
+              for a, n in sorted(gl_plt.items(), key=lambda x: (-len(xrefs[x[0]]), x[1])):
+                  sites = xrefs[a]
+                  sample = ", ".join(f"0x{s:08x}" for s in sites[:6])
+                  out.write(f"{len(sites):4d}  0x{a:08x}  {n:34s}  {sample}\n")
+
+          with open("out/sys_xrefs.txt", "w") as out:
+              for a, n in sorted(sys_plt.items(), key=lambda x: (-len(xrefs[x[0]]), x[1])):
+                  sites = xrefs[a]
+                  if sites:
+                      sample = ", ".join(f"0x{s:08x}" for s in sites[:5])
+                      out.write(f"{len(sites):4d}  0x{a:08x}  {n:34s}  {sample}\n")
+
+          # 3. Extract targeted version, gfx options, bgfx & GLES2 strings
+          strings_raw = subprocess.check_output(["strings", "-t", "x", SO], text=True, errors="ignore")
+          ver_hits, gfx_hits, bgfx_hits = [], [], []
+          for line in strings_raw.splitlines():
+              parts = line.strip().split(None, 1)
+              if len(parts) < 2: continue
+              off, s = parts
+              if re.search(r"^(1\.(20|21|22|26)\.[0-9]+|v1\.(20|21|22|26)\.)", s):
+                  ver_hits.append(f"0x{off}: {s[:80]}")
+              if re.match(r"^gfx_[a-z0-9_]+$", s):
+                  gfx_hits.append(s)
+              if re.search(r"^(BGFX|bgfx::|GLES|GL_EXT_|GL_OES_|GL_KHR_|eglSwap|DiscardFramebuffer|InvalidateFramebuffer|RenderDragon|FramePacer|vsync|max_framerate|render_distance|chunk_threads|worker_threads)", s, re.I):
+                  if len(s) < 100:
+                      bgfx_hits.append(f"0x{off}: {s}")
+
+          with open("out/version_hits.txt", "w") as f: f.write("\n".join(ver_hits[:60]))
+          with open("out/gfx_options.txt", "w") as f: f.write("\n".join(sorted(set(gfx_hits))))
+          with open("out/bgfx_strings.txt", "w") as f: f.write("\n".join(bgfx_hits[:120]))
+
+          # 4. Disassemble around critical GLES2/EGL call sites (eglSwapInterval, glFinish, glFlush, glGetError, glBufferData, glBufferSubData, glDrawElements)
+          key_names = ["eglSwapInterval", "eglSwapBuffers", "glFinish", "glFlush", "glGetError", "glBufferData", "glBufferSubData"]
+          name_to_addr = {n: a for a, n in gl_plt.items()}
+          with open("out/key_disasm.txt", "w") as out:
+              for kn in key_names:
+                  a = name_to_addr.get(kn)
+                  if not a:
+                      out.write(f"\n=== {kn}: NOT IN PLT ===\n")
+                      continue
+                  sites = xrefs.get(a, [])
+                  out.write(f"\n=== {kn} @ 0x{a:08x} ({len(sites)} call sites) ===\n")
+                  for s in sites[:3]:
+                      start = max(text_addr, s - 0x40)
+                      stop = s + 0x24
+                      cmd = ["arm-linux-gnueabi-objdump", "-d", "-M", "force-thumb", f"--start-address=0x{start:x}", f"--stop-address=0x{stop:x}", SO]
+                      d = subprocess.check_output(cmd, text=True, errors="ignore")
+                      out.write(f"--- Call site 0x{s:08x} ---\n")
+                      for dl in d.splitlines():
+                          if re.match(r"^\s*[0-9a-f]+:", dl):
+                              out.write(dl + "\n")
+          PYEOF
+          python3 analyze.py | tee out/sections.txt
+          cd out && zip -9 ../deep_analysis.zip *.txt
+
+      - name: Write Step Summary
+        run: |
+          {
+            echo "## Deep Binary Analysis"
+            echo "### Sections"
+            echo '```'
+            cat out/sections.txt
+            echo '```'
+            echo "### Version Strings"
+            echo '```'
+            head -n 25 out/version_hits.txt
+            echo '```'
+            echo "### GLES2 / EGL PLT Imports & Call Site Counts"
+            echo '```'
+            head -n 80 out/gl_xrefs.txt
+            echo '```'
+            echo "### System / Threading / Timing PLT Call Sites"
+            echo '```'
+            head -n 40 out/sys_xrefs.txt
+            echo '```'
+            echo "### bgfx / GLES Extension Strings (sample)"
+            echo '```'
+            head -n 60 out/bgfx_strings.txt
+            echo '```'
+            echo "### gfx_* Options Found"
+            echo '```'
+            cat out/gfx_options.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload deep_analysis artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep_analysis
+          path: deep_analysis.zip
