@@ -1,0 +1,115 @@
+name: Analyze libminecraftpe.so
+
+on:
+  workflow_dispatch:
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install analysis tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq binutils-arm-linux-gnueabi binutils-multiarch p7zip-full zip unzip file
+
+      - name: Reassemble and locate libminecraftpe.so
+        run: |
+          set -e
+          mkdir -p work analysis
+          echo "=== Repository files ===" | tee analysis/repo_files.txt
+          find . -maxdepth 3 -not -path './.git*' -not -path './work*' -not -path './analysis*' -ls | tee -a analysis/repo_files.txt
+
+          SO_PATH=$(find . -maxdepth 4 -not -path './.git*' -name 'libminecraftpe.so' | head -n 1 || true)
+
+          if [ -z "$SO_PATH" ]; then
+            if ls *.z01 1>/dev/null 2>&1 || find . -maxdepth 3 -name '*.z01' | grep -q .; then
+              MAIN_ZIP=$(find . -maxdepth 3 -name '*.zip' | head -n 1)
+              zip -s 0 "$MAIN_ZIP" --out work/combined.zip
+              unzip -o work/combined.zip -d work/
+            elif find . -maxdepth 3 -not -path './.git*' -name '*libminecraftpe*.zip' | grep -q .; then
+              MAIN_ZIP=$(find . -maxdepth 3 -not -path './.git*' -name '*libminecraftpe*.zip' | head -n 1)
+              unzip -o "$MAIN_ZIP" -d work/
+            else
+              PARTS=$(find . -maxdepth 3 -not -path './.git*' -not -path './work*' -not -path './analysis*' -not -path './.github*' -type f ! -name 'README*' ! -name '*.md' ! -name '*.yml' ! -name '*.yaml' ! -name 'LICENSE*' | sort -V)
+              echo "Concatenating parts:"
+              echo "$PARTS"
+              cat $PARTS > work/reassembled.bin
+              FTYPE=$(file -b work/reassembled.bin)
+              echo "Reassembled file type: $FTYPE"
+              if echo "$FTYPE" | grep -qi "Zip archive"; then
+                unzip -o work/reassembled.bin -d work/
+              elif echo "$FTYPE" | grep -qi "7-zip"; then
+                7z x -owork/ work/reassembled.bin
+              elif echo "$FTYPE" | grep -qi "gzip"; then
+                gunzip -c work/reassembled.bin > work/libminecraftpe.so
+              elif echo "$FTYPE" | grep -qi "XZ"; then
+                xz -dc work/reassembled.bin > work/libminecraftpe.so
+              elif echo "$FTYPE" | grep -qi "ELF"; then
+                mv work/reassembled.bin work/libminecraftpe.so
+              else
+                7z x -owork/ work/reassembled.bin || true
+              fi
+            fi
+            SO_PATH=$(find work . -maxdepth 5 -not -path './.git*' -name 'libminecraftpe.so' | head -n 1 || true)
+          fi
+
+          if [ -z "$SO_PATH" ]; then
+            echo "ERROR: Could not locate libminecraftpe.so after extraction."
+            ls -la work/
+            exit 1
+          fi
+
+          echo "SO_PATH=$SO_PATH" >> $GITHUB_ENV
+          file "$SO_PATH" | tee analysis/file_type.txt
+          ls -lh "$SO_PATH" | tee -a analysis/file_type.txt
+
+      - name: Run ELF, symbol, and renderer analysis
+        run: |
+          set -e
+          SO="$SO_PATH"
+          readelf -h -S -d -l "$SO" > analysis/elf_info.txt
+          nm -D -C "$SO" > analysis/dynsym.txt 2>/dev/null || readelf --dyn-syms -W "$SO" > analysis/dynsym.txt
+          readelf --dyn-syms -W "$SO" > analysis/dynsym_raw.txt
+          readelf -s -W "$SO" > analysis/all_syms.txt || true
+
+          grep -iE "gl[A-Z]|egl[A-Z]" analysis/dynsym.txt | head -n 300 > analysis/gles_imports.txt || true
+          grep -iE "LevelRenderer|RenderChunk|ChunkBuilder|ClientInstance|Minecraft::update|RenderContext|SwapBuffers|eglSwap|glDraw|glBuffer|glFlush|glFinish|FramePacer|vsync|EntityRender|ActorRender|Tessellator|bgfx|Shader|Frustum|Cull|Tick|Scheduler|ThreadPool|WorkerPool|LightEngine|Particle" analysis/dynsym.txt | head -n 2000 > analysis/hot_symbols.txt || true
+          strings "$SO" | grep -iE "1\.[0-9]+\.[0-9]+|OpenGL ES|RenderDragon|bgfx|GL_EXT|GL_OES|armeabi|Minecraft" | head -n 400 > analysis/version_strings.txt || true
+
+          cd analysis && zip -9 ../mcpe_analysis.zip *.txt
+
+      - name: Write Step Summary
+        run: |
+          {
+            echo "## libminecraftpe.so Analysis Summary"
+            echo "### File Info"
+            echo '```'
+            cat analysis/file_type.txt
+            echo '```'
+            echo "### Dynamic Libraries (NEEDED)"
+            echo '```'
+            grep "NEEDED" analysis/elf_info.txt || true
+            echo '```'
+            echo "### Version & Renderer Strings (sample)"
+            echo '```'
+            head -n 40 analysis/version_strings.txt
+            echo '```'
+            echo "### Symbol Counts"
+            echo "- dynsym lines: $(wc -l < analysis/dynsym.txt)"
+            echo "- all_syms lines: $(wc -l < analysis/all_syms.txt)"
+            echo "- hot_symbols lines: $(wc -l < analysis/hot_symbols.txt)"
+            echo "- gles_imports lines: $(wc -l < analysis/gles_imports.txt)"
+            echo "### Top Hot-Path Symbols (first 60)"
+            echo '```'
+            head -n 60 analysis/hot_symbols.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload analysis artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcpe_analysis
+          path: mcpe_analysis.zip
