@@ -1,0 +1,203 @@
+name: Disassemble RenderDragon & GLES2 Targets
+
+on:
+  workflow_dispatch:
+
+jobs:
+  disasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq binutils-arm-linux-gnueabi p7zip-full python3-pip zip
+          pip3 install -q pyelftools
+
+      - name: Extract libminecraftpe.so
+        run: |
+          mkdir -p work out
+          7z x -owork/ libminecraftpe.7z.001
+
+      - name: Inspect GOT/PLT, GLES2 dispatch, Swappy, and bgfx disassembly
+        run: |
+          cat << 'PYEOF' > target_scan.py
+          import subprocess, re, struct
+          from elftools.elf.elffile import ELFFile
+
+          SO = "work/libminecraftpe.so"
+          with open(SO, "rb") as f:
+              data = f.read()
+
+          with open(SO, "rb") as f:
+              elf = ELFFile(f)
+              relplt = elf.get_section_by_name('.rel.plt')
+              dynsym = elf.get_section_by_name('.dynsym')
+              text = elf.get_section_by_name('.text')
+              rodata = elf.get_section_by_name('.rodata')
+              text_addr, text_off, text_size = text['sh_addr'], text['sh_offset'], text['sh_size']
+              ro_addr, ro_off, ro_size = rodata['sh_addr'], rodata['sh_offset'], rodata['sh_size']
+
+              gl_got = []
+              sys_got = []
+              swappy_got = []
+              for rel in relplt.iter_relocations():
+                  sym = dynsym.get_symbol(rel['r_info_sym'])
+                  name = sym.name
+                  got_addr = rel['r_offset']
+                  if re.match(r"^(gl|egl)[A-Z]", name):
+                      gl_got.append((got_addr, name))
+                  elif re.search(r"Swappy|AChoreographer|ANativeWindow|pthread_set|sched_|sysconf|nanosleep|usleep|prctl", name, re.I):
+                      sys_got.append((got_addr, name))
+
+          with open("out/gl_got.txt", "w") as out:
+              for a, n in sorted(gl_got, key=lambda x: x[1]):
+                  out.write(f"0x{a:08x}  {n}\n")
+          with open("out/sys_got.txt", "w") as out:
+              for a, n in sorted(sys_got, key=lambda x: x[1]):
+                  out.write(f"0x{a:08x}  {n}\n")
+
+          # Search .rodata for key GLES2/bgfx/Swappy strings and exact addresses
+          ro_bytes = data[ro_off:ro_off+ro_size]
+          patterns = [
+              b"glFinish\x00", b"glFlush\x00", b"glGetError\x00",
+              b"glBufferData\x00", b"glBufferSubData\x00",
+              b"glDiscardFramebufferEXT\x00", b"glInvalidateFramebuffer\x00",
+              b"glDrawElements\x00", b"glDrawArrays\x00",
+              b"eglSwapBuffers\x00", b"eglSwapInterval\x00",
+              b"BGFX Swappy Enabled: %s\x00",
+              b"bgfx - renderer backend thread\x00",
+              b"gfx_multithreaded_renderer\x00",
+              b"gfx_vsync\x00",
+              b"gfx_max_framerate\x00",
+              b"gfx_texel_aa_2\x00",
+              b"gfx_texture_streaming\x00",
+              b"GL_EXT_discard_framebuffer\x00",
+              b"GL_OES_vertex_array_object\x00",
+              b"GL_OES_mapbuffer\x00",
+              b"GL_EXT_map_buffer_range\x00",
+              b"GL_EXT_buffer_storage\x00",
+              b"GL_EXT_multisampled_render_to_texture\x00",
+              b"GL_IMG_multisampled_render_to_texture\x00",
+              b"GL_QCOM_tiled_rendering\x00",
+          ]
+          found_str = {}
+          with open("out/rodata_hits.txt", "w") as out:
+              for p in patterns:
+                  idx = ro_bytes.find(p)
+                  if idx != -1:
+                      va = ro_addr + idx
+                      name = p[:-1].decode()
+                      found_str[name] = va
+                      out.write(f"FOUND  0x{va:08x}  {name}\n")
+                  else:
+                      out.write(f"ABSENT ----------  {p[:-1].decode()}\n")
+
+          # Find Swappy exported/dynsym symbols
+          with open("out/swappy_syms.txt", "w") as out:
+              for sym in dynsym.iter_symbols():
+                  if re.search(r"swappy|bgfx|eglSwap|glFinish|glFlush|glGetError|glDiscard|glInvalidate|ModMain|Levi|mtbin", sym.name, re.I):
+                      out.write(f"0x{sym['st_value']:08x}  {sym.name}\n")
+
+          # Scan .text for Thumb-2 PC-relative literal pool XREFs to key strings:
+          # Pattern in ARMv7 PIC code: LDR rX, [pc, #imm] followed soon by ADD rX, pc
+          # Where *(pool_addr) + (add_pc_addr + 4) == target_va
+          targets = {k: found_str[k] for k in [
+              "BGFX Swappy Enabled: %s",
+              "bgfx - renderer backend thread",
+              "eglSwapInterval",
+              "eglSwapBuffers",
+              "glDiscardFramebufferEXT",
+              "gfx_multithreaded_renderer",
+              "gfx_vsync",
+              "gfx_max_framerate",
+          ] if k in found_str}
+
+          # Fast scan: look for ADD rN, pc (0x4478..0x447F in Thumb) preceded within 16 bytes by LDR rN, [pc, #imm] (0x4800..0x4FFF) or LDR.W rN, [pc, #imm]
+          text_mv = memoryview(data[text_off:text_off+text_size])
+          xref_hits = {k: [] for k in targets}
+          target_vals = set(targets.values())
+          va_to_name = {v: k for k, v in targets.items()}
+
+          n = text_size - 4
+          for i in range(0, n, 2):
+              hw = text_mv[i] | (text_mv[i+1] << 8)
+              # Thumb ADD rN, pc (0100 0100 0111 1xxx -> 0x4478..0x447F)
+              if (hw & 0xFFF8) == 0x4478:
+                  reg = hw & 7
+                  add_va = text_addr + i
+                  # Look back up to 24 bytes for 16-bit LDR rN, [pc, #imm8*4]
+                  for back in range(2, 26, 2):
+                      j = i - back
+                      if j < 0: break
+                      prev = text_mv[j] | (text_mv[j+1] << 8)
+                      if ((prev >> 11) == 0b01001) and (((prev >> 8) & 7) == reg):
+                          imm = (prev & 0xFF) << 2
+                          ldr_va = text_addr + j
+                          pool_va = ((ldr_va + 4) & ~3) + imm
+                          pool_off = pool_va - text_addr + text_off
+                          if 0 <= pool_off <= len(data) - 4:
+                              val = struct.unpack_from("<i", data, pool_off)[0]
+                              resolved = (add_va + 4 + val) & 0xFFFFFFFF
+                              if resolved in target_vals:
+                                  xref_hits[va_to_name[resolved]].append(add_va)
+                          break
+
+          with open("out/xref_disasm.txt", "w") as out:
+              for name, sites in xref_hits.items():
+                  out.write(f"\n=== XREFs for '{name}' (0x{targets[name]:08x}): {len(sites)} hits ===\n")
+                  for s in sites[:2]:
+                      start = max(text_addr, s - 0x40)
+                      stop = s + 0x80
+                      d = subprocess.check_output(
+                          ["arm-linux-gnueabi-objdump", "-d", "-M", "force-thumb",
+                           f"--start-address=0x{start:x}", f"--stop-address=0x{stop:x}", SO],
+                          text=True, errors="ignore"
+                      )
+                      out.write(f"--- Site 0x{s:08x} ---\n")
+                      for dl in d.splitlines():
+                          if re.match(r"^\s*[0-9a-f]+:", dl):
+                              out.write(dl + "\n")
+          PYEOF
+          python3 target_scan.py
+          cd out && zip -9 ../targets_analysis.zip *.txt
+
+      - name: Write Step Summary
+        run: |
+          {
+            echo "## RenderDragon & GLES2 Target Analysis"
+            echo "### GLES2 / EGL GOT.PLT Imports (count: $(wc -l < out/gl_got.txt))"
+            echo '```'
+            cat out/gl_got.txt
+            echo '```'
+            echo ""
+            echo "### System / Threading / Timing GOT.PLT Imports"
+            echo '```'
+            cat out/sys_got.txt
+            echo '```'
+            echo ""
+            echo "### Key Strings in .rodata"
+            echo '```'
+            cat out/rodata_hits.txt
+            echo '```'
+            echo ""
+            echo "### Swappy / bgfx / GLES Dynsyms"
+            echo '```'
+            head -n 60 out/swappy_syms.txt
+            echo '```'
+            echo ""
+            echo "### Key Code XREF Disassembly"
+            echo '```'
+            head -n 140 out/xref_disasm.txt
+            echo '```'
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload targets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: targets_analysis
+          path: targets_analysis.zip-latest
+    
