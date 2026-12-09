@@ -1,0 +1,49 @@
+=== PT_LOAD ===
+  off=0x00000000 va=0x00000000 fsz=0x0d5e83f0
+  off=0x0d5e83f0 va=0x0d5e93f0 fsz=0x004e55b0
+  off=0x0dacd9a0 va=0x0dacf9a0 fsz=0x0002aa68
+  off=0x0dcc0000 va=0x0dcc3000 fsz=0x00000010
+  off=0x0dcc1000 va=0x0dcc5000 fsz=0x00001000
+  off=0x0dcc2000 va=0x0dcc7000 fsz=0x001eb810
+  off=0x0deae000 va=0x0deb4000 fsz=0x00000130
+  off=0x0deaf000 va=0x0deb5000 fsz=0x007fdaa0
+
+=== DYNSYM MATCHES (0) ===
+
+=== RTTI TYPEINFO -> VTABLE TRACE ===
+[9LeafBlock] exact=0, substr_hits=0
+[12OldLeafBlock] exact=0, substr_hits=0
+[12NewLeafBlock] exact=0, substr_hits=0
+[11BlockLegacy] exact=0, substr_hits=0
+[16BlockTessellator] exact=0, substr_hits=7
+[13BlockGraphics] name_va=0x02118b3b ti_refs=1
+  typeinfo_va=0x0d796384 vtable_refs=2
+    vtable_va=0x011a698c slots[0..5]=0x00003702 0x0d796508 0x00003702 0x0d796ac0 0x00003702 0x0d796ad4
+    vtable_va=0x0d7962a8 slots[0..5]=0x06a65dc1 0x06a65e0d 0x06a66645 0x06a6664b 0x06a66651 0x06a67361
+[11RenderChunk] exact=0, substr_hits=108
+[18RenderChunkBuilder] exact=0, substr_hits=9
+[13LevelRenderer] name_va=0x0222440d ti_refs=1
+  typeinfo_va=0x0d7d7a10 vtable_refs=3
+    vtable_va=0x011958c4 slots[0..5]=0x00003502 0x0d7d7a40 0x00003502 0x0d7d7a78 0x00003502 0x0d7d7c5c
+    vtable_va=0x0d7d6fd4 slots[0..5]=0x073adcd1 0x073ae679 0x0569d5bd 0x0569d5bf 0x0569d5c1 0x073af8a1
+[19LevelRendererPlayer] name_va=0x0222448e ti_refs=1
+  typeinfo_va=0x0d7d7a78 vtable_refs=6
+    vtable_va=0x011958d4 slots[0..5]=0x00003502 0x0d7d7c5c 0x00003502 0x0d7d9738 0x00003502 0x0d7da70c
+    vtable_va=0x0d7d74a4 slots[0..5]=0x073c8521 0x073c8b95 0x073c8bf5 0x073d6671 0x073b6b67 0x073b6bd9
+[21ActorRenderDispatcher] name_va=0x02119006 ti_refs=1
+  typeinfo_va=0x0d796ad4 vtable_refs=2
+    vtable_va=0x011a69a4 slots[0..5]=0x00003702 0x0d796adc 0x00003702 0x0d796b30 0x00003702 0x0d796bf0
+    vtable_va=0x0d796624 slots[0..5]=0x06a8c6f9 0x06a8c825 0x00000000 0x0d798de4 0x06a99415 0x06a99501
+[26BlockActorRenderDispatcher] exact=0, substr_hits=0
+[15FlipbookTexture] exact=0, substr_hits=3
+[12TextureAtlas] name_va=0x02221970 ti_refs=2
+  typeinfo_va=0x051f7f19 vtable_refs=0
+  typeinfo_va=0x0d7d63ac vtable_refs=2
+    vtable_va=0x0112dea4 slots[0..5]=0x00003302 0x0d7d63c0 0x00003302 0x0d7d63d4 0x00003302 0x0d7d63e0
+    vtable_va=0x0d7d6268 slots[0..5]=0x07365f45 0x07366217 0x00000000 0x0d7d63c0 0x07374009 0x0737400b
+[10GlassBlock] name_va=0x02766e0f ti_refs=1
+  typeinfo_va=0x0d999014 vtable_refs=2
+    vtable_va=0x01165e7c slots[0..5]=0x00003302 0x0d999020 0x00003302 0x0d99902c 0x00003302 0x0d999038
+    vtable_va=0x0d9973fc slots[0..5]=0x0b282f81 0x0b235921 0x0b27dc9d 0x0b27dd05 0x0b27de11 0x0b232551
+
+=== DONE ===
