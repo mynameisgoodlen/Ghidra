@@ -69,7 +69,7 @@ jobs:
           rep("uint64_t totalCpuNs = 0;",
               "uint64_t totalCpuNs = 0, totalGlNs = 0, frameGlNs = 0;\nGLuint vao = 0xFFFFFFFFu;\nGLuint samplers[kMaxTexUnits];")
           rep("texCube[i] = 0xFFFFFFFFu;", "texCube[i] = 0xFFFFFFFFu; samplers[i] = 0xFFFFFFFFu;")
-          rep("fbo = 0xFFFFFFFFu;", "fbo = 0xFFFFFFFFu; vao = 0xFFFFFFFFu;")
+          rep("valid = true;", "valid = true; vao = 0xFFFFFFFFu;")
           rep("tls_gl.totalCpuNs += cpuNs;",
               "tls_gl.totalCpuNs += cpuNs; tls_gl.totalGlNs += tls_gl.frameGlNs; tls_gl.frameGlNs = 0;")
 
