@@ -1,0 +1,93 @@
+name: Auto-Scan v7 RTTI & Vtables
+on:
+  push:
+    paths:
+      - '.github/workflows/auto-scan-v7.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Extract and scan libminecraftpe.so
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full binutils-arm-linux-gnueabi
+          mkdir -p work && 7z x libminecraftpe.7z.001 -owork -y >/dev/null
+          python3 - << 'PYEOF' > v7_scan_results.txt
+          import re, struct, subprocess, pathlib
+          so = pathlib.Path("work/libminecraftpe.so").read_bytes()
+          # Parse ELF32 PT_LOAD segments for file_off <-> vaddr mapping
+          ph_out = subprocess.check_output(["arm-linux-gnueabi-readelf", "-Wl", "work/libminecraftpe.so"], text=True, errors="ignore")
+          loads = []
+          for line in ph_out.splitlines():
+              m = re.match(r"\s*LOAD\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x[0-9a-f]+\s+0x([0-9a-f]+)", line)
+              if m:
+                  off, va, fsz = int(m.group(1), 16), int(m.group(2), 16), int(m.group(3), 16)
+                  loads.append((off, va, fsz))
+          def off2va(off):
+              for o, v, sz in loads:
+                  if o <= off < o + sz: return v + (off - o)
+              return None
+          def va2off(va):
+              for o, v, sz in loads:
+                  if v <= va < v + sz: return o + (va - v)
+              return None
+          print("=== PT_LOAD ===")
+          for o, v, sz in loads: print(f"  off=0x{o:08x} va=0x{v:08x} fsz=0x{sz:08x}")
+          # Check dynsym
+          ds = subprocess.check_output(["arm-linux-gnueabi-readelf", "-Ws", "work/libminecraftpe.so"], text=True, errors="ignore")
+          rx = re.compile("shouldRenderFace|LeafBlock|BlockTessellator|BlockLegacy|BlockGraphics|RenderChunk|LevelRenderer|ActorRender|BlockActorRender|FlipbookTexture|Lightmap", re.I)
+          dm = [l.strip() for l in ds.splitlines() if rx.search(l)]
+          print(f"\n=== DYNSYM MATCHES ({len(dm)}) ===")
+          for x in dm[:40]: print(" ", x)
+          # Search for Itanium RTTI typeinfo name strings (e.g. \x009LeafBlock\x00)
+          names = [
+              b"9LeafBlock", b"12OldLeafBlock", b"12NewLeafBlock", b"11BlockLegacy",
+              b"16BlockTessellator", b"13BlockGraphics", b"11RenderChunk",
+              b"18RenderChunkBuilder", b"13LevelRenderer", b"19LevelRendererPlayer",
+              b"21ActorRenderDispatcher", b"26BlockActorRenderDispatcher",
+              b"15FlipbookTexture", b"12TextureAtlas", b"10GlassBlock"
+          ]
+          print("\n=== RTTI TYPEINFO -> VTABLE TRACE ===")
+          for nm in names:
+              pat = b"\x00" + nm + b"\x00"
+              hits = [m.start() + 1 for m in re.finditer(re.escape(pat), so)]
+              if not hits:
+                  # fallback substring search
+                  sub = re.sub(rb"^\d+", b"", nm)
+                  shits = [m.start() for m in re.finditer(re.escape(sub), so)]
+                  print(f"[{nm.decode()}] exact=0, substr_hits={len(shits)}")
+                  continue
+              for pos in hits[:2]:
+                  name_va = off2va(pos)
+                  if name_va is None: continue
+                  # Find pointer to name_va in binary (typeinfo struct: [vtable_ptr, name_ptr])
+                  packed_nva = struct.pack("<I", name_va)
+                  ti_refs = [m.start() for m in re.finditer(re.escape(packed_nva), so)]
+                  print(f"[{nm.decode()}] name_va=0x{name_va:08x} ti_refs={len(ti_refs)}")
+                  for ref in ti_refs[:3]:
+                      ti_va = off2va(ref - 4)
+                      if ti_va is None: continue
+                      packed_tva = struct.pack("<I", ti_va)
+                      vt_refs = [m.start() for m in re.finditer(re.escape(packed_tva), so)]
+                      print(f"  typeinfo_va=0x{ti_va:08x} vtable_refs={len(vt_refs)}")
+                      for vr in vt_refs[:2]:
+                          vt_va = off2va(vr + 4)
+                          if vt_va is None: continue
+                          slots = struct.unpack_from("<12I", so, vr + 4)
+                          print(f"    vtable_va=0x{vt_va:08x} slots[0..5]=" + " ".join(f"0x{x:08x}" for x in slots[:6]))
+          # Also check if build-v6.yml succeeded or produced any errors by checking its syntax
+          print("\n=== DONE ===")
+          PYEOF
+          cat v7_scan_results.txt
+      - name: Commit scan results to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add v7_scan_results.txt
+          git commit -m "Add v7 RTTI/vtable scan results for libminecraftpe.so" || exit 0
+          git push
