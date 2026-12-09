@@ -1,0 +1,88 @@
+name: CPU & Shader Bottleneck Scan
+
+on:
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Extract and scan CPU/Shader/Thread/Options targets
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full python3-pip
+          pip3 install -q pyelftools
+          mkdir -p work out
+          7z x -owork/ libminecraftpe.7z.001 > /dev/null
+
+          python3 - << 'PYEOF'
+          import re, subprocess
+          from elftools.elf.elffile import ELFFile
+
+          SO = "work/libminecraftpe.so"
+          with open(SO, "rb") as f:
+              elf = ELFFile(f)
+              relplt = elf.get_section_by_name('.rel.plt')
+              dynsym = elf.get_section_by_name('.dynsym')
+              got_syms = []
+              for rel in relplt.iter_relocations():
+                  name = dynsym.get_symbol(rel['r_info_sym']).name
+                  got_syms.append((rel['r_offset'], name))
+
+          # 1. Check shader / binary / sync / allocator / sleep GOT imports
+          interesting = [x for x in got_syms if re.search(
+              r"Shader|Program|Binary|Sync|Fence|Wait|sleep|yield|malloc|free|calloc|realloc|pthread_cond|sem_wait|futex|perf|trace|Profile|Tick|Frame",
+              x[1], re.I)]
+          with open("out/got_interesting.txt", "w") as out:
+              for a, n in sorted(interesting, key=lambda x: x[1]):
+                  out.write(f"0x{a:08x} {n}\n")
+
+          # 2. Scan strings for thread names, profiler/tracing toggles, frame limiter, bgfx/GLES3 caps
+          raw = subprocess.check_output(["strings", SO], text=True, errors="ignore")
+          threads, bgfx_caps, perf_opts = [], [], []
+          for line in raw.splitlines():
+              if len(line) > 100 or len(line) < 4:
+                  continue
+              if re.search(r"(Thread|Worker|Pool|Renderer|Chunk|Async|Audio|Network|bgfx - )", line) and not re.search(r"[/\\\{\}\[\]<>()]", line):
+                  if len(threads) < 80:
+                      threads.append(line)
+              if re.search(r"^(glProgramBinary|glGetProgramBinary|precision highp|precision mediump|BGFX_CAPS|bgfx_|RenderDragon|max_framerate|vsync|multithreaded|chunk_update|entity_render|shadow|bloom|msaa|antialias|texel_aa)", line, re.I):
+                  if len(bgfx_caps) < 80:
+                      bgfx_caps.append(line)
+              if re.search(r"^(perf_|profiler_|enable_profiler|debug_trace|telemetry|frame_pacing|swappy)", line, re.I):
+                  if len(perf_opts) < 60:
+                      perf_opts.append(line)
+
+          open("out/threads.txt", "w").write("\n".join(sorted(set(threads)))[:3500])
+          open("out/bgfx_caps.txt", "w").write("\n".join(sorted(set(bgfx_caps)))[:3500])
+          open("out/perf_opts.txt", "w").write("\n".join(sorted(set(perf_opts)))[:2500])
+          PYEOF
+
+      - name: Write Step Summary
+        run: |
+          {
+            echo "## CPU & Shader Bottleneck Scan"
+            echo "### Shader / Sync / Sleep / Allocator GOT Imports"
+            echo '```'
+            head -n 80 out/got_interesting.txt
+            echo '```'
+            echo ""
+            echo "### Thread / Worker Names"
+            echo '```'
+            head -n 60 out/threads.txt
+            echo '```'
+            echo ""
+            echo "### Shader / bgfx / Graphics Strings"
+            echo '```'
+            head -n 60 out/bgfx_caps.txt
+            echo '```'
+            echo ""
+            echo "### Profiler / Telemetry / Pacing Strings"
+            echo '```'
+            head -n 50 out/perf_opts.txt
+            echo '```'
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
