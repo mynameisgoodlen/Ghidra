@@ -1,0 +1,36 @@
+name: Scan Internal Culling & Render Targets (ARMv7)
+on:
+  workflow_dispatch:
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Extract libminecraftpe.so
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full binutils-arm-linux-gnueabi
+          mkdir -p work && 7z x libminecraftpe.7z.001 -owork -y >/dev/null
+      - name: Scan RTTI, vtables, and culling functions
+        run: |
+          python3 - << 'PYEOF'
+          import re, subprocess, pathlib
+          so = pathlib.Path("work/libminecraftpe.so").read_bytes()
+          out = subprocess.check_output(["arm-linux-gnueabi-readelf", "-Ws", "work/libminecraftpe.so"], text=True, errors="ignore")
+          rx = re.compile("shouldRenderFace|BlockTessellator|LeafBlock|RenderChunk|LevelRenderer|ActorRender|BlockActorRender|FlipbookTexture|Lightmap|Frustum|Occlusion|Cull|Gameface|HudScreen|TexSubImage", re.I)
+          matches = [l.strip() for l in out.splitlines() if rx.search(l)]
+          print(f"=== DYNSYM MATCHES ({len(matches)}) ===")
+          for m in matches[:60]: print(m)
+          print("\n=== RTTI / STRING MATCHES ===")
+          for p in (b"BlockTessellator", b"LeafBlock", b"RenderChunk", b"LevelRenderer", b"ActorRenderDispatcher", b"BlockActorRenderDispatcher", b"FlipbookTexture", b"BlockGraphics", b"HudScreen", b"ShadowVolume", b"Bloom"):
+              hits = [m.start() for m in re.finditer(re.escape(p), so)]
+              print(f"[{p.decode()}] total={len(hits)}")
+              for pos in hits[:5]:
+                  s = max(0, pos - 30); e = min(len(so), pos + 60)
+                  print(f"  0x{pos:08x}: {so[s:e].decode('ascii', 'ignore')!r}")
+          rel = subprocess.check_output(["arm-linux-gnueabi-readelf", "-r", "work/libminecraftpe.so"], text=True, errors="ignore")
+          gl_imp = [l.strip() for l in rel.splitlines() if any(k in l for k in ("TexSubImage", "TexImage", "DrawElements", "DrawArrays", "Renderbuffer", "Framebuf", "Blit", "Sync", "CullFace"))]
+          print(f"\n=== KEY GLES RELOCS ({len(gl_imp)}) ===")
+          for g in gl_imp[:40]: print(" ", g)
+          PYEOF
