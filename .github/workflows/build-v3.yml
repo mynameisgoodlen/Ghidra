@@ -1,0 +1,192 @@
+name: Build LeviFPSBoost v3 (ARMv7)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-v3:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Extract v2 base & apply v3 PowerVR/GLES3.2 optimizations
+        run: |
+          python3 - << 'PYEOF'
+          import os, re, textwrap
+
+          yml = open(".github/workflows/build-fps-mod.yml").read()
+          os.makedirs("mod/src", exist_ok=True)
+          matches = re.findall(r"cat << 'EOF' > (mod/\S+)\n(.*?)\n[ \t]+EOF(?:\n|$)", yml, re.S)
+          assert len(matches) == 4, f"Expected 4 files in build-fps-mod.yml, got {len(matches)}"
+          for path, body in matches:
+              with open(path, "w") as f:
+                  f.write(textwrap.dedent(body) + "\n")
+
+          p = "mod/src/fps_boost.cpp"
+          s = open(p).read()
+
+          def rep(old, new):
+              global s
+              assert old in s, f"Anchor not found: {old[:60]}"
+              s = s.replace(old, new, 1)
+
+          rep("#include <sched.h>", "#include <sched.h>\n#include <string>")
+
+          rep("using FnGlFlush                 = void (*)();",
+              "using FnGlFlush = void (*)();\n"
+              "using FnGlClear = void (*)(GLbitfield);\n"
+              "using FnGlCreateShader = GLuint (*)(GLenum);\n"
+              "using FnGlShaderSource = void (*)(GLuint, GLsizei, const GLchar* const*, const GLint*);\n"
+              "using FnGlDeleteShader = void (*)(GLuint);\n"
+              "using FnGlSamplerParameteri = void (*)(GLuint, GLenum, GLint);\n"
+              "using FnGlSamplerParameterf = void (*)(GLuint, GLenum, GLfloat);\n"
+              "using FnGlBindSampler = void (*)(GLuint, GLuint);\n"
+              "using FnGlBindVertexArray = void (*)(GLuint);\n"
+              "using FnGlMapBufferRange = void* (*)(GLenum, GLintptr, GLsizeiptr, GLbitfield);")
+
+          rep("FnGlFlush                 orig_glFlush                 = nullptr;",
+              "FnGlFlush orig_glFlush = nullptr;\n"
+              "FnGlClear orig_glClear = nullptr;\n"
+              "FnGlCreateShader orig_glCreateShader = nullptr;\n"
+              "FnGlShaderSource orig_glShaderSource = nullptr;\n"
+              "FnGlDeleteShader orig_glDeleteShader = nullptr;\n"
+              "FnGlSamplerParameteri orig_glSamplerParameteri = nullptr;\n"
+              "FnGlSamplerParameterf orig_glSamplerParameterf = nullptr;\n"
+              "FnGlBindSampler orig_glBindSampler = nullptr;\n"
+              "FnGlBindVertexArray orig_glBindVertexArray = nullptr;\n"
+              "FnGlMapBufferRange orig_glMapBufferRange = nullptr;")
+
+          rep("std::atomic<uint64_t> g_texMipOpt{0};",
+              "std::atomic<uint64_t> g_texMipOpt{0}, g_fp16Shaders{0}, g_clearOpt{0};\n"
+              "pthread_mutex_t g_shaderMutex = PTHREAD_MUTEX_INITIALIZER;\n"
+              "struct ShaderTag { GLuint id = 0; bool isFrag = false; };\n"
+              "ShaderTag g_shaderTbl[512];\n"
+              "static void track_shader(GLuint id, bool f) { if (!id) return; pthread_mutex_lock(&g_shaderMutex); g_shaderTbl[id & 511] = {id, f}; pthread_mutex_unlock(&g_shaderMutex); }\n"
+              "static bool is_frag_shader(GLuint id) { if (!id) return false; pthread_mutex_lock(&g_shaderMutex); bool r = (g_shaderTbl[id & 511].id == id && g_shaderTbl[id & 511].isFrag); pthread_mutex_unlock(&g_shaderMutex); return r; }")
+
+          rep("uint64_t totalCpuNs = 0;",
+              "uint64_t totalCpuNs = 0, totalGlNs = 0, frameGlNs = 0;\nGLuint vao = 0xFFFFFFFFu;\nGLuint samplers[kMaxTexUnits];")
+          rep("texCube[i] = 0xFFFFFFFFu;", "texCube[i] = 0xFFFFFFFFu; samplers[i] = 0xFFFFFFFFu;")
+          rep("fbo = 0xFFFFFFFFu;", "fbo = 0xFFFFFFFFu; vao = 0xFFFFFFFFu;")
+          rep("tls_gl.totalCpuNs += cpuNs;",
+              "tls_gl.totalCpuNs += cpuNs; tls_gl.totalGlNs += tls_gl.frameGlNs; tls_gl.frameGlNs = 0;")
+
+          rep('mod_log("FPS=%.1f avg=%.1fms (cpu=%.1fms swap=%.1fms) worst=%.1fms draws/f=%.0f | skip: st=%llu uni=%llu attr=%llu err=%llu fl=%llu | orph=%llu disc=%llu mip=%llu",',
+              'double gl_ms = (tls_gl.frameCount > 0) ? (static_cast<double>(tls_gl.totalGlNs) * 1e-6 / tls_gl.frameCount) : 0.0;\n'
+              'mod_log("FPS=%.1f avg=%.1fms (cpu=%.1f gl=%.1f swap=%.1f) worst=%.1fms draws/f=%.0f | skip: st=%llu uni=%llu attr=%llu | fp16=%llu clr=%llu mip=%llu disc=%llu orph=%llu",')
+          rep("fps, avg_ms, cpu_ms, swap_ms, tls_gl.maxFrameMs, draws_pf,",
+              "fps, avg_ms, cpu_ms, gl_ms, swap_ms, tls_gl.maxFrameMs, draws_pf,")
+          rep("static_cast<unsigned long long>(g_getErrorSkipped.exchange(0)),\n"
+              "                static_cast<unsigned long long>(g_flushSkipped.exchange(0)),\n"
+              "                static_cast<unsigned long long>(g_orphansDone.exchange(0)),\n"
+              "                static_cast<unsigned long long>(g_discardsDone.exchange(0)),\n"
+              "                static_cast<unsigned long long>(g_texMipOpt.exchange(0)));",
+              "static_cast<unsigned long long>(g_fp16Shaders.load()),\n"
+              "                static_cast<unsigned long long>(g_clearOpt.exchange(0)),\n"
+              "                static_cast<unsigned long long>(g_texMipOpt.exchange(0)),\n"
+              "                static_cast<unsigned long long>(g_discardsDone.exchange(0)),\n"
+              "                static_cast<unsigned long long>(g_orphansDone.exchange(0)));\n"
+              "        tls_gl.totalGlNs = 0;")
+
+          rep("if (orig_glDrawElements) orig_glDrawElements(mode, count, type, indices);",
+              "uint64_t t0 = now_ns(); if (orig_glDrawElements) orig_glDrawElements(mode, count, type, indices); tls_gl.frameGlNs += (now_ns() - t0);")
+
+          v3_hooks = """
+          static GLuint hook_glCreateShader(GLenum type) { GLuint id = orig_glCreateShader ? orig_glCreateShader(type) : 0; if (id) track_shader(id, type == GL_FRAGMENT_SHADER); return id; }
+          static void hook_glDeleteShader(GLuint sh) { if (sh) track_shader(sh, false); if (orig_glDeleteShader) orig_glDeleteShader(sh); }
+          static void hook_glShaderSource(GLuint sh, GLsizei cnt, const GLchar* const* strs, const GLint* lens) {
+              if (orig_glShaderSource && cnt > 0 && strs && is_frag_shader(sh)) {
+                  std::string src; src.reserve(4096);
+                  for (GLsizei i = 0; i < cnt; ++i) { if (!strs[i]) continue; if (lens && lens[i] >= 0) src.append(strs[i], static_cast<size_t>(lens[i])); else src.append(strs[i]); }
+                  size_t pos = src.find("precision highp float;");
+                  if (pos != std::string::npos) {
+                      src.replace(pos, 22, "precision mediump float;");
+                      const GLchar* ptr = src.c_str(); GLint l = static_cast<GLint>(src.size());
+                      g_fp16Shaders.fetch_add(1, std::memory_order_relaxed);
+                      orig_glShaderSource(sh, 1, &ptr, &l); return;
+                  }
+              }
+              if (orig_glShaderSource) orig_glShaderSource(sh, cnt, strs, lens);
+          }
+          static void hook_glClear(GLbitfield mask) {
+              if ((mask & GL_DEPTH_BUFFER_BIT) && !(mask & GL_STENCIL_BUFFER_BIT) && (!tls_gl.valid || tls_gl.caps[3] != 1)) { mask |= GL_STENCIL_BUFFER_BIT; g_clearOpt.fetch_add(1, std::memory_order_relaxed); }
+              uint64_t t0 = now_ns(); if (orig_glClear) orig_glClear(mask); tls_gl.frameGlNs += (now_ns() - t0);
+          }
+          static void hook_glSamplerParameteri(GLuint smp, GLenum pname, GLint param) {
+              if (pname == GL_TEXTURE_MIN_FILTER) {
+                  if (param == GL_LINEAR_MIPMAP_LINEAR) { param = GL_LINEAR_MIPMAP_NEAREST; g_texMipOpt.fetch_add(1, std::memory_order_relaxed); }
+                  else if (param == GL_NEAREST_MIPMAP_LINEAR) { param = GL_NEAREST_MIPMAP_NEAREST; g_texMipOpt.fetch_add(1, std::memory_order_relaxed); }
+              }
+              if (orig_glSamplerParameteri) orig_glSamplerParameteri(smp, pname, param);
+          }
+          static void hook_glSamplerParameterf(GLuint smp, GLenum pname, GLfloat param) {
+              if (pname == 0x84FE && param > 1.0f) { param = 1.0f; g_texMipOpt.fetch_add(1, std::memory_order_relaxed); }
+              if (orig_glSamplerParameterf) orig_glSamplerParameterf(smp, pname, param);
+          }
+          static void hook_glBindSampler(GLuint u, GLuint smp) {
+              if (tls_gl.valid && u < static_cast<GLuint>(kMaxTexUnits)) { if (tls_gl.samplers[u] == smp) { g_stateSkipped.fetch_add(1, std::memory_order_relaxed); return; } tls_gl.samplers[u] = smp; }
+              if (orig_glBindSampler) orig_glBindSampler(u, smp);
+          }
+          static void hook_glBindVertexArray(GLuint arr) {
+              if (tls_gl.valid) { if (tls_gl.vao == arr) { g_stateSkipped.fetch_add(1, std::memory_order_relaxed); return; } tls_gl.vao = arr; tls_gl.elemBuf = 0xFFFFFFFFu; for (int i = 0; i < kMaxAttribs; ++i) { tls_gl.attribEnabled[i] = -1; tls_gl.attribs[i].valid = false; } }
+              if (orig_glBindVertexArray) orig_glBindVertexArray(arr);
+          }
+          static void* hook_glMapBufferRange(GLenum target, GLintptr off, GLsizeiptr len, GLbitfield acc) {
+              if (tls_gl.valid && off == 0 && (acc & 2) && !(acc & 1) && !(acc & 8)) {
+                  GLuint id = (target == GL_ARRAY_BUFFER) ? tls_gl.arrayBuf : (target == GL_ELEMENT_ARRAY_BUFFER) ? tls_gl.elemBuf : 0;
+                  if (id && id != 0xFFFFFFFFu) { const BufferInfo& sl = tls_gl.bufTable[id & (kBufTableSz - 1)]; if (sl.id == id && sl.size == len && sl.usage != GL_STATIC_DRAW) { acc |= 8; g_orphansDone.fetch_add(1, std::memory_order_relaxed); } }
+              }
+              return orig_glMapBufferRange ? orig_glMapBufferRange(target, off, len, acc) : nullptr;
+          }
+          static void hook_glFinish() {"""
+          rep("static void hook_glFinish() {", v3_hooks)
+
+          rep('if (auto r = intercept("glFinish", orig_glFinish, hook_glFinish)) return r;',
+              'if (auto r = intercept("glFinish", orig_glFinish, hook_glFinish)) return r;\n'
+              'if (auto r = intercept("glClear", orig_glClear, hook_glClear)) return r;\n'
+              'if (auto r = intercept("glSamplerParameteri", orig_glSamplerParameteri, hook_glSamplerParameteri)) return r;\n'
+              'if (auto r = intercept("glSamplerParameterf", orig_glSamplerParameterf, hook_glSamplerParameterf)) return r;\n'
+              'if (auto r = intercept("glBindSampler", orig_glBindSampler, hook_glBindSampler)) return r;\n'
+              'if (auto r = intercept("glBindVertexArray", orig_glBindVertexArray, hook_glBindVertexArray)) return r;\n'
+              'if (auto r = intercept("glBindVertexArrayOES", orig_glBindVertexArray, hook_glBindVertexArray)) return r;\n'
+              'if (auto r = intercept("glMapBufferRange", orig_glMapBufferRange, hook_glMapBufferRange)) return r;')
+
+          rep('{"glFlush",                           reinterpret_cast<void*>(hook_glFlush),                           reinterpret_cast<void**>(&orig_glFlush),                 false},',
+              '{"glFlush", reinterpret_cast<void*>(hook_glFlush), reinterpret_cast<void**>(&orig_glFlush), false},\n'
+              '{"glClear", reinterpret_cast<void*>(hook_glClear), reinterpret_cast<void**>(&orig_glClear), false},\n'
+              '{"glCreateShader", reinterpret_cast<void*>(hook_glCreateShader), reinterpret_cast<void**>(&orig_glCreateShader), false},\n'
+              '{"glShaderSource", reinterpret_cast<void*>(hook_glShaderSource), reinterpret_cast<void**>(&orig_glShaderSource), false},\n'
+              '{"glDeleteShader", reinterpret_cast<void*>(hook_glDeleteShader), reinterpret_cast<void**>(&orig_glDeleteShader), false},')
+
+          rep("=== LeviFPSBoost v2 ARMv7 started", "=== LeviFPSBoost v3 (PowerVR/GLES3.2) ARMv7 started")
+          open(p, "w").write(s)
+          print("Patched fps_boost.cpp to v3 successfully!")
+          PYEOF
+
+      - name: Build & verify libLeviFPSBoost.so (armeabi-v7a)
+        run: |
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)}"
+          cmake -S mod -B build \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=armeabi-v7a \
+            -DANDROID_PLATFORM=android-21 \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/libLeviFPSBoost.so
+          mkdir -p dist && cp build/libLeviFPSBoost.so dist/ && cp -r mod/src mod/CMakeLists.txt dist/
+          {
+            echo "## LeviFPSBoost v3 ARMv7 Build Summary"
+            echo '```'
+            file dist/libLeviFPSBoost.so
+            ls -lh dist/libLeviFPSBoost.so
+            "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d dist/libLeviFPSBoost.so | grep -E "NEEDED|INIT_ARRAY|SONAME"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeviFPSBoost-v3-armeabi-v7a
+          path: dist/
