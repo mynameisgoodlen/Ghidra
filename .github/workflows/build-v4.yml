@@ -11,15 +11,19 @@ jobs:
       - name: Extract v2 base and apply v4 CPU scheduler patch
         run: |
           python3 - << 'PYEOF'
-          import re, pathlib
+          import re, pathlib, textwrap
           wf = pathlib.Path(".github/workflows/build-fps-mod.yml").read_text()
-          blocks = re.findall(r"cat << 'EOF' > ([^\n]+)\n(.*?)\nEOF", wf, re.S)
-          assert len(blocks) >= 4, f"Expected >=4 files, got {len(blocks)}"
+          blocks = [(f, b) for _, f, b in re.findall(r"cat\s*<<\s*'?([A-Za-z0-9_]+)'?\s*>\s*([^\n]+)\n(.*?)\n[ \t]*\1(?=[ \t]*(?:\n|$))", wf, re.S)]
+          if not blocks:
+              blocks = [(f, b) for f, _, b in re.findall(r"cat\s*>\s*([^\s<]+)\s*<<\s*'?([A-Za-z0-9_]+)'?[ \t]*\n(.*?)\n[ \t]*\2(?=[ \t]*(?:\n|$))", wf, re.S)]
+          assert len(blocks) >= 3, f"Expected >=3 files, got {len(blocks)}"
           for rel, body in blocks:
-              p = pathlib.Path(rel.strip())
+              p = pathlib.Path(rel.strip().strip('"').strip("'"))
               p.parent.mkdir(parents=True, exist_ok=True)
-              p.write_text(body + "\n")
-          src_p = pathlib.Path("mod/src/fps_boost.cpp")
+              p.write_text(textwrap.dedent(body) + "\n")
+          src_p = next(pathlib.Path(".").rglob("fps_boost.cpp"))
+          cmake_dir = next(pathlib.Path(".").rglob("CMakeLists.txt")).parent
+          pathlib.Path(".cmake_dir").write_text(str(cmake_dir))
           s = src_p.read_text()
           s = s.replace("#include <unistd.h>", "#include <unistd.h>\n#include <dirent.h>\n#include <sys/prctl.h>\n#include <strings.h>\n#include <cstdlib>", 1)
           cpu_mod = r'''
@@ -164,7 +168,8 @@ jobs:
       - name: Build libLeviFPSBoost.so (armeabi-v7a)
         run: |
           NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)}"
-          cmake -S mod -B build -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-21 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+          CMAKE_DIR="$(cat .cmake_dir)"
+          cmake -S "$CMAKE_DIR"  -B build -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-21 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j$(nproc)
           "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/libLeviFPSBoost.so
           mkdir -p dist && cp build/libLeviFPSBoost.so dist/
