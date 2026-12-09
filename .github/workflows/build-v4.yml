@@ -1,0 +1,175 @@
+name: Build LeviFPSBoost v4 (ARMv7 CPU+GLES)
+on:
+  workflow_dispatch:
+jobs:
+  build-armv7:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Extract v2 base and apply v4 CPU scheduler patch
+        run: |
+          python3 - << 'PYEOF'
+          import re, pathlib
+          wf = pathlib.Path(".github/workflows/build-fps-mod.yml").read_text()
+          blocks = re.findall(r"cat << 'EOF' > ([^\n]+)\n(.*?)\nEOF", wf, re.S)
+          assert len(blocks) >= 4, f"Expected >=4 files, got {len(blocks)}"
+          for rel, body in blocks:
+              p = pathlib.Path(rel.strip())
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(body + "\n")
+          src_p = pathlib.Path("mod/src/fps_boost.cpp")
+          s = src_p.read_text()
+          s = s.replace("#include <unistd.h>", "#include <unistd.h>\n#include <dirent.h>\n#include <sys/prctl.h>\n#include <strings.h>\n#include <cstdlib>", 1)
+          cpu_mod = r'''
+          static cpu_set_t g_bigSet, g_littleSet;
+          static bool g_hasHetero = false;
+          static uint32_t g_bigMask = 0, g_littleMask = 0;
+          static std::atomic<int> g_pinBig{0}, g_pinLittle{0}, g_pinLogs{0};
+          static std::atomic<uint64_t> g_yieldAbsorbed{0};
+          static std::atomic<bool> g_topoInit{false};
+          static void init_cpu_topology() {
+              if (g_topoInit.exchange(true, std::memory_order_acq_rel)) return;
+              CPU_ZERO(&g_bigSet); CPU_ZERO(&g_littleSet);
+              long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+              if (ncpu < 2) ncpu = 2; if (ncpu > 16) ncpu = 16;
+              long freqs[16] = {0}, maxF = 0, minF = 1L << 30;
+              for (long i = 0; i < ncpu; ++i) {
+                  char path[128];
+                  std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%ld/cpufreq/cpuinfo_max_freq", i);
+                  FILE* f = std::fopen(path, "r");
+                  if (!f) { std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%ld/cpufreq/scaling_max_freq", i); f = std::fopen(path, "r"); }
+                  if (f) { if (std::fscanf(f, "%ld", &freqs[i]) != 1) freqs[i] = 0; std::fclose(f); }
+                  if (freqs[i] > 0) { if (freqs[i] > maxF) maxF = freqs[i]; if (freqs[i] < minF) minF = freqs[i]; }
+              }
+              if (maxF > minF && maxF > 0) {
+                  g_hasHetero = true;
+                  for (long i = 0; i < ncpu; ++i) {
+                      if (freqs[i] >= maxF - 50000) { CPU_SET(i, &g_bigSet); g_bigMask |= (1u << i); }
+                      else { CPU_SET(i, &g_littleSet); g_littleMask |= (1u << i); }
+                  }
+              } else { for (long i = 0; i < ncpu; ++i) { CPU_SET(i, &g_bigSet); g_bigMask |= (1u << i); } }
+              mod_log("CPU topology: ncpu=%ld hetero=%d bigMask=0x%x (%ldMHz) litMask=0x%x (%ldMHz)", ncpu, g_hasHetero ? 1 : 0, g_bigMask, maxF / 1000, g_littleMask, (minF < (1L << 29) ? minF / 1000 : 0));
+          }
+          static bool ci_contains(const char* hay, const char* needle) {
+              if (!hay || !needle || !*needle) return false;
+              size_t nlen = std::strlen(needle);
+              for (const char* p = hay; *p; ++p) if (strncasecmp(p, needle, nlen) == 0) return true;
+              return false;
+          }
+          static void classify_and_pin_tid(pid_t tid, const char* name) {
+              init_cpu_topology(); if (!name || !*name) return;
+              static const char* kBig[] = {"bgfx", "gpu", "render", "main", "minecraft", "game", "level", "chunk", "mesh", "tessell", "workerpool", "glthread", nullptr};
+              static const char* kLit[] = {"v8", "defaultworker", "audio", "fmod", "sound", "network", "raknet", "webrtc", "playfab", "xal", "http", "telemetry", "swappy", "choreographer", "analytics", "crash", "binder", "jit", "heap", nullptr};
+              bool isBig = false, isLit = false;
+              for (int i = 0; kBig[i]; ++i) if (ci_contains(name, kBig[i])) { isBig = true; break; }
+              if (!isBig) { for (int i = 0; kLit[i]; ++i) if (ci_contains(name, kLit[i])) { isLit = true; break; } }
+              if (isBig) {
+                  sched_setaffinity(tid, sizeof(cpu_set_t), &g_bigSet);
+                  if (setpriority(PRIO_PROCESS, tid, -8) != 0) setpriority(PRIO_PROCESS, tid, -4);
+                  g_pinBig.fetch_add(1, std::memory_order_relaxed);
+                  if (g_pinLogs.fetch_add(1, std::memory_order_relaxed) < 35) mod_log("[PIN] BIG tid=%d '%s'", (int)tid, name);
+              } else if (isLit && g_hasHetero) {
+                  sched_setaffinity(tid, sizeof(cpu_set_t), &g_littleSet);
+                  setpriority(PRIO_PROCESS, tid, 6);
+                  g_pinLittle.fetch_add(1, std::memory_order_relaxed);
+                  if (g_pinLogs.fetch_add(1, std::memory_order_relaxed) < 35) mod_log("[PIN] LIT tid=%d '%s'", (int)tid, name);
+              }
+          }
+          static void scan_and_pin_all_threads() {
+              init_cpu_topology();
+              DIR* d = opendir("/proc/self/task"); if (!d) return;
+              struct dirent* ent;
+              while ((ent = readdir(d)) != nullptr) {
+                  if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+                  pid_t tid = static_cast<pid_t>(std::atoi(ent->d_name));
+                  char path[96], comm[64] = {0};
+                  std::snprintf(path, sizeof(path), "/proc/self/task/%d/comm", (int)tid);
+                  FILE* f = std::fopen(path, "r"); if (!f) continue;
+                  if (std::fgets(comm, sizeof(comm), f)) {
+                      size_t l = std::strlen(comm);
+                      while (l > 0 && (comm[l - 1] == '\n' || comm[l - 1] == '\r')) comm[--l] = '\0';
+                      classify_and_pin_tid(tid, comm);
+                  }
+                  std::fclose(f);
+              }
+              closedir(d);
+          }
+          static void* delayed_pin_thread(void*) { scan_and_pin_all_threads(); sleep(3); scan_and_pin_all_threads(); sleep(7); scan_and_pin_all_threads(); return nullptr; }
+          using FnPthreadSetName = int(*)(pthread_t, const char*);
+          using FnPrctl = int(*)(int, unsigned long, unsigned long, unsigned long, unsigned long);
+          using FnSchedYield = int(*)();
+          using FnSwappySetAff = void(*)(int);
+          using FnSwappyStatsCap = void(*)(void*, void*);
+          using FnSwappyCpuTrace = void(*)(void*);
+          static FnPthreadSetName orig_pthread_setname_np = nullptr;
+          static FnPrctl orig_prctl = nullptr;
+          static FnSchedYield orig_sched_yield = nullptr;
+          static FnSwappySetAff orig_swappy_setAffinity = nullptr;
+          static FnSwappyStatsCap orig_swappy_statsCap = nullptr;
+          static FnSwappyCpuTrace orig_swappy_cpuTrace = nullptr;
+          static int hook_pthread_setname_np(pthread_t t, const char* name) {
+              int r = orig_pthread_setname_np ? orig_pthread_setname_np(t, name) : 0;
+              if (name && pthread_equal(t, pthread_self())) classify_and_pin_tid(0, name);
+              return r;
+          }
+          static int hook_prctl(int opt, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5) {
+              int r = orig_prctl ? orig_prctl(opt, a2, a3, a4, a5) : 0;
+              if (opt == PR_SET_NAME && a2) classify_and_pin_tid(0, reinterpret_cast<const char*>(a2));
+              return r;
+          }
+          static int hook_sched_yield() {
+              thread_local uint32_t streak = 0;
+              if (++streak <= 3) {
+                  g_yieldAbsorbed.fetch_add(1, std::memory_order_relaxed);
+                  #if defined(__arm__) || defined(__aarch64__)
+                  asm volatile("yield" ::: "memory");
+                  #endif
+                  return 0;
+              }
+              streak = 0;
+              return orig_sched_yield ? orig_sched_yield() : 0;
+          }
+          static void hook_swappy_setAffinity(int) {}
+          static void hook_swappy_statsCap(void*, void*) {}
+          static void hook_swappy_cpuTrace(void*) {}
+          static void boost_render_thread_once() {
+              if (tls_gl.renderThreadBoosted) return;
+              tls_gl.renderThreadBoosted = true;
+              init_cpu_topology();
+              if (setpriority(PRIO_PROCESS, 0, -10) != 0) { if (setpriority(PRIO_PROCESS, 0, -8) != 0) setpriority(PRIO_PROCESS, 0, -4); }
+              sched_setaffinity(0, sizeof(cpu_set_t), &g_bigSet);
+              g_pinBig.fetch_add(1, std::memory_order_relaxed);
+              mod_log("[PIN] Render thread locked to bigMask=0x%x", g_bigMask);
+          }'''
+          s, n1 = re.subn(r'static void boost_render_thread_once\(\) \{.*?\n\}', lambda m: cpu_mod, s, count=1, flags=re.S)
+          assert n1 == 1, "Failed to patch boost_render_thread_once"
+          s = s.replace("LeviFPSBoost v2", "LeviFPSBoost v4 (CPU-Scheduler+GLES)")
+          extra = (
+              '    {"pthread_setname_np", reinterpret_cast<void*>(hook_pthread_setname_np), reinterpret_cast<void**>(&orig_pthread_setname_np), false},\n'
+              '    {"prctl", reinterpret_cast<void*>(hook_prctl), reinterpret_cast<void**>(&orig_prctl), false},\n'
+              '    {"sched_yield", reinterpret_cast<void*>(hook_sched_yield), reinterpret_cast<void**>(&orig_sched_yield), false},\n'
+              '    {"_ZN6swappy11setAffinityEi", reinterpret_cast<void*>(hook_swappy_setAffinity), reinterpret_cast<void**>(&orig_swappy_setAffinity), false},\n'
+              '    {"_ZN6swappy17FrameStatisticsGL7captureEPvS1_", reinterpret_cast<void*>(hook_swappy_statsCap), reinterpret_cast<void**>(&orig_swappy_statsCap), false},\n'
+              '    {"_ZN6swappy9CPUTracer10startTraceEv", reinterpret_cast<void*>(hook_swappy_cpuTrace), reinterpret_cast<void**>(&orig_swappy_cpuTrace), false},\n'
+          )
+          s, n2 = re.subn(r'(static levi_hook::GotHookEntry g_hooks\[\] = \{\n)', lambda m: m.group(1) + extra, s, count=1)
+          assert n2 == 1, "Failed to patch g_hooks"
+          s = s.replace("log_hook_summary(installed, kTotal);", "log_hook_summary(installed, kTotal);\n            pthread_t pt; if (pthread_create(&pt, nullptr, delayed_pin_thread, nullptr) == 0) pthread_detach(pt);")
+          s = s.replace("tls_gl.frameCount = 0;", 'mod_log("  [CPU] yields_absorbed=%llu pin_big=%d pin_lit=%d", static_cast<unsigned long long>(g_yieldAbsorbed.exchange(0)), g_pinBig.load(), g_pinLittle.load());\n        tls_gl.frameCount = 0;')
+          src_p.write_text(s)
+          print("Patched v4 OK, lines:", len(s.splitlines()))
+          PYEOF
+      - name: Build libLeviFPSBoost.so (armeabi-v7a)
+        run: |
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)}"
+          cmake -S mod -B build -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-21 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/libLeviFPSBoost.so
+          mkdir -p dist && cp build/libLeviFPSBoost.so dist/
+          file dist/libLeviFPSBoost.so && ls -lh dist/libLeviFPSBoost.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeviFPSBoost-v4-armeabi-v7a
+          path: dist/libLeviFPSBoost.so
