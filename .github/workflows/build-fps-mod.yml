@@ -20,9 +20,8 @@ jobs:
           fi
           echo "NDK_DIR=$NDK_DIR" >> $GITHUB_ENV
           echo "Using NDK: $NDK_DIR"
-          ls -la "$NDK_DIR/build/cmake/android.toolchain.cmake"
 
-      - name: Generate mod source files
+      - name: Generate LeviFPSBoost v2 mod source files
         run: |
           mkdir -p mod/src
 
@@ -227,6 +226,7 @@ jobs:
           #include <ctime>
           #include <dlfcn.h>
           #include <pthread.h>
+          #include <sched.h>
           #include <sys/resource.h>
           #include <sys/stat.h>
           #include <unistd.h>
@@ -247,7 +247,6 @@ jobs:
               std::fclose(f);
               if (n > 0 && buf[0] != '\0') {
                   buf[n] = '\0';
-                  // Strip optional ":process" suffix
                   char* colon = std::strchr(buf, ':');
                   if (colon) *colon = '\0';
                   std::snprintf(out, out_sz, "%s", buf);
@@ -272,14 +271,11 @@ jobs:
               char pkg[256];
               get_package_name(pkg, sizeof(pkg));
 
-              const char* dirs[3];
               char dir0[512], dir1[512], dir2[512];
               std::snprintf(dir0, sizeof(dir0), "/storage/emulated/0/Android/media/%s", pkg);
               std::snprintf(dir1, sizeof(dir1), "/storage/emulated/0/Android/data/%s/files", pkg);
               std::snprintf(dir2, sizeof(dir2), "/storage/emulated/0/Download");
-              dirs[0] = dir0;
-              dirs[1] = dir1;
-              dirs[2] = dir2;
+              const char* dirs[3] = {dir0, dir1, dir2};
 
               for (int i = 0; i < 3; ++i) {
                   ensure_dir(dirs[i]);
@@ -318,12 +314,13 @@ jobs:
               pthread_mutex_unlock(&g_logMutex);
           }
 
-          // ---- Function pointer types for hooked GOT.PLT symbols in libminecraftpe.so ----
+          // ---- Function pointer types ----
           using FnEglSwapBuffers          = EGLBoolean (*)(EGLDisplay, EGLSurface);
           using FnEglSwapInterval         = EGLBoolean (*)(EGLDisplay, EGLint);
           using FnEglMakeCurrent          = EGLBoolean (*)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
           using FnEglDestroyContext       = EGLBoolean (*)(EGLDisplay, EGLContext);
-          using FnEglGetProcAddress       = void* (*)(const char*);
+          using FnEglGetProcAddress       = __eglMustCastToProperFunctionPointerType (*)(const char*);
+          using FnEglSurfaceAttrib        = EGLBoolean (*)(EGLDisplay, EGLSurface, EGLint, EGLint);
 
           using FnSwappyGLInit            = bool (*)(void*, void*);
           using FnSwappyGLSwap            = bool (*)(EGLDisplay, EGLSurface);
@@ -333,19 +330,26 @@ jobs:
           using FnGlGetError              = GLenum (*)();
           using FnGlGetString             = const GLubyte* (*)(GLenum);
           using FnGlFlush                 = void (*)();
+          using FnGlFinish                = void (*)();
           using FnGlDrawElements          = void (*)(GLenum, GLsizei, GLenum, const void*);
           using FnGlDrawArrays            = void (*)(GLenum, GLint, GLsizei);
+          using FnGlDrawElementsInstanced = void (*)(GLenum, GLsizei, GLenum, const void*, GLsizei);
           using FnGlUseProgram            = void (*)(GLuint);
+          using FnGlLinkProgram           = void (*)(GLuint);
           using FnGlDeleteProgram         = void (*)(GLuint);
           using FnGlActiveTexture         = void (*)(GLenum);
           using FnGlBindTexture           = void (*)(GLenum, GLuint);
           using FnGlDeleteTextures        = void (*)(GLsizei, const GLuint*);
+          using FnGlTexParameteri         = void (*)(GLenum, GLenum, GLint);
+          using FnGlTexParameterf         = void (*)(GLenum, GLenum, GLfloat);
           using FnGlBindBuffer            = void (*)(GLenum, GLuint);
           using FnGlDeleteBuffers         = void (*)(GLsizei, const GLuint*);
           using FnGlBufferData            = void (*)(GLenum, GLsizeiptr, const void*, GLenum);
           using FnGlBufferSubData         = void (*)(GLenum, GLintptr, GLsizeiptr, const void*);
           using FnGlBindFramebuffer       = void (*)(GLenum, GLuint);
           using FnGlDeleteFramebuffers    = void (*)(GLsizei, const GLuint*);
+          using FnGlFramebufferRenderbuf  = void (*)(GLenum, GLenum, GLenum, GLuint);
+          using FnGlFramebufferTexture2D  = void (*)(GLenum, GLenum, GLenum, GLuint, GLint);
           using FnGlEnable                = void (*)(GLenum);
           using FnGlDisable               = void (*)(GLenum);
           using FnGlDepthMask             = void (*)(GLboolean);
@@ -357,6 +361,14 @@ jobs:
           using FnGlBlendEquationSeparate = void (*)(GLenum, GLenum);
           using FnGlViewport              = void (*)(GLint, GLint, GLsizei, GLsizei);
           using FnGlScissor               = void (*)(GLint, GLint, GLsizei, GLsizei);
+          using FnGlVertexAttribPointer   = void (*)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
+          using FnGlEnableVertexAttrib    = void (*)(GLuint);
+          using FnGlDisableVertexAttrib   = void (*)(GLuint);
+          using FnGlUniform1i             = void (*)(GLint, GLint);
+          using FnGlUniform1iv            = void (*)(GLint, GLsizei, const GLint*);
+          using FnGlUniform4fv            = void (*)(GLint, GLsizei, const GLfloat*);
+          using FnGlUniformMatrix3fv      = void (*)(GLint, GLsizei, GLboolean, const GLfloat*);
+          using FnGlUniformMatrix4fv      = void (*)(GLint, GLsizei, GLboolean, const GLfloat*);
           using FnGlDiscardFramebufferEXT = void (*)(GLenum, GLsizei, const GLenum*);
 
           // ---- Originals ----
@@ -364,6 +376,8 @@ jobs:
           FnEglSwapInterval         orig_eglSwapInterval         = nullptr;
           FnEglMakeCurrent          orig_eglMakeCurrent          = nullptr;
           FnEglDestroyContext       orig_eglDestroyContext       = nullptr;
+          FnEglGetProcAddress       orig_eglGetProcAddress       = nullptr;
+          FnEglSurfaceAttrib        orig_eglSurfaceAttrib        = nullptr;
 
           FnSwappyGLInit            orig_SwappyGL_init           = nullptr;
           FnSwappyGLSwap            orig_SwappyGL_swap           = nullptr;
@@ -371,20 +385,28 @@ jobs:
           FnSwappyGLSetMaxAutoNS    orig_SwappyGL_setMaxAutoNS   = nullptr;
 
           FnGlGetError              orig_glGetError              = nullptr;
+          FnGlGetString             orig_glGetString             = nullptr;
           FnGlFlush                 orig_glFlush                 = nullptr;
+          FnGlFinish                orig_glFinish                = nullptr;
           FnGlDrawElements          orig_glDrawElements          = nullptr;
           FnGlDrawArrays            orig_glDrawArrays            = nullptr;
+          FnGlDrawElementsInstanced orig_glDrawElementsInstanced = nullptr;
           FnGlUseProgram            orig_glUseProgram            = nullptr;
+          FnGlLinkProgram           orig_glLinkProgram           = nullptr;
           FnGlDeleteProgram         orig_glDeleteProgram         = nullptr;
           FnGlActiveTexture         orig_glActiveTexture         = nullptr;
           FnGlBindTexture           orig_glBindTexture           = nullptr;
           FnGlDeleteTextures        orig_glDeleteTextures        = nullptr;
+          FnGlTexParameteri         orig_glTexParameteri         = nullptr;
+          FnGlTexParameterf         orig_glTexParameterf         = nullptr;
           FnGlBindBuffer            orig_glBindBuffer            = nullptr;
           FnGlDeleteBuffers         orig_glDeleteBuffers         = nullptr;
           FnGlBufferData            orig_glBufferData            = nullptr;
           FnGlBufferSubData         orig_glBufferSubData         = nullptr;
           FnGlBindFramebuffer       orig_glBindFramebuffer       = nullptr;
           FnGlDeleteFramebuffers    orig_glDeleteFramebuffers    = nullptr;
+          FnGlFramebufferRenderbuf  orig_glFramebufferRenderbuf  = nullptr;
+          FnGlFramebufferTexture2D  orig_glFramebufferTexture2D  = nullptr;
           FnGlEnable                orig_glEnable                = nullptr;
           FnGlDisable               orig_glDisable               = nullptr;
           FnGlDepthMask             orig_glDepthMask             = nullptr;
@@ -396,29 +418,68 @@ jobs:
           FnGlBlendEquationSeparate orig_glBlendEquationSeparate = nullptr;
           FnGlViewport              orig_glViewport              = nullptr;
           FnGlScissor               orig_glScissor               = nullptr;
+          FnGlVertexAttribPointer   orig_glVertexAttribPointer   = nullptr;
+          FnGlEnableVertexAttrib    orig_glEnableVertexAttrib    = nullptr;
+          FnGlDisableVertexAttrib   orig_glDisableVertexAttrib   = nullptr;
+          FnGlUniform1i             orig_glUniform1i             = nullptr;
+          FnGlUniform1iv            orig_glUniform1iv            = nullptr;
+          FnGlUniform4fv            orig_glUniform4fv            = nullptr;
+          FnGlUniformMatrix3fv      orig_glUniformMatrix3fv      = nullptr;
+          FnGlUniformMatrix4fv      orig_glUniformMatrix4fv      = nullptr;
 
-          std::atomic<FnGlDiscardFramebufferEXT> g_discardFramebufferEXT{nullptr};
+          std::atomic<FnGlDiscardFramebufferEXT> g_discardFboFn{nullptr};
           std::atomic<bool> g_glProbed{false};
+          std::atomic<bool> g_surfaceDestroyedSet{false};
 
           // ---- Telemetry counters ----
           std::atomic<uint64_t> g_drawCalls{0};
           std::atomic<uint64_t> g_stateSkipped{0};
+          std::atomic<uint64_t> g_uniformSkipped{0};
+          std::atomic<uint64_t> g_attribSkipped{0};
           std::atomic<uint64_t> g_getErrorSkipped{0};
           std::atomic<uint64_t> g_flushSkipped{0};
           std::atomic<uint64_t> g_orphansDone{0};
           std::atomic<uint64_t> g_discardsDone{0};
-          std::atomic<uint64_t> g_swappyBypassed{0};
+          std::atomic<uint64_t> g_texMipOpt{0};
+          std::atomic<uint64_t> g_procIntercepts{0};
           std::atomic<uint32_t> g_startupErrorsPassed{0};
 
-          // ---- Thread-local GLES2 Shadow State Cache ----
-          constexpr int kMaxTexUnits = 32;
-          constexpr int kCapCount    = 9;
-          constexpr int kBufTableSz  = 256;
+          // ---- Compact L1-Friendly Thread-Local GLES2 Shadow State Cache ----
+          constexpr int kMaxTexUnits    = 32;
+          constexpr int kMaxAttribs     = 16;
+          constexpr int kCapCount       = 9;
+          constexpr int kBufTableSz     = 256;
+          constexpr int kFboTableSz     = 64;
+          constexpr int kUniformTableSz = 128;
 
           struct BufferInfo {
               GLuint id = 0;
               GLsizeiptr size = 0;
               GLenum usage = 0;
+          };
+
+          struct FboInfo {
+              GLuint id = 0;
+              bool depthIsRenderbuf = false;
+              bool stencilIsRenderbuf = false;
+          };
+
+          struct AttribState {
+              bool valid = false;
+              GLuint vbo = 0;
+              GLint size = 0;
+              GLenum type = 0;
+              GLboolean normalized = 0;
+              GLsizei stride = 0;
+              const void* ptr = nullptr;
+          };
+
+          struct UniformCacheEntry {
+              GLuint program = 0xFFFFFFFFu;
+              GLint loc = -1;
+              uint8_t kind = 0; // 1=1i, 2=4fv, 3=mat4
+              uint8_t count = 0;
+              float data[16];
           };
 
           struct GLStateCache {
@@ -435,6 +496,8 @@ jobs:
               GLuint texCube[kMaxTexUnits];
 
               int8_t caps[kCapCount];
+              int8_t attribEnabled[kMaxAttribs];
+              AttribState attribs[kMaxAttribs];
 
               int8_t depthMask = -1;
               GLenum depthFunc = 0xFFFFFFFFu;
@@ -457,11 +520,25 @@ jobs:
               GLsizei scW = 0, scH = 0;
 
               BufferInfo bufTable[kBufTableSz];
+              FboInfo fboTable[kFboTableSz];
+              UniformCacheEntry uniformTable[kUniformTableSz];
 
+              // Frame-time & CPU-vs-Swap profiler
               uint64_t lastReportNs = 0;
-              uint64_t lastFrameNs = 0;
+              uint64_t lastFrameEndNs = 0;
+              uint64_t totalCpuNs = 0;
+              uint64_t totalSwapNs = 0;
               uint32_t frameCount = 0;
               double   maxFrameMs = 0.0;
+
+              void clear_uniforms_for_program(GLuint prog) {
+                  for (int i = 0; i < kUniformTableSz; ++i) {
+                      if (uniformTable[i].program == prog) {
+                          uniformTable[i].program = 0xFFFFFFFFu;
+                          uniformTable[i].loc = -1;
+                      }
+                  }
+              }
 
               void reset() {
                   valid = true;
@@ -475,6 +552,10 @@ jobs:
                       texCube[i] = 0xFFFFFFFFu;
                   }
                   for (int i = 0; i < kCapCount; ++i) caps[i] = -1;
+                  for (int i = 0; i < kMaxAttribs; ++i) {
+                      attribEnabled[i] = -1;
+                      attribs[i].valid = false;
+                  }
                   depthMask = -1;
                   depthFunc = 0xFFFFFFFFu;
                   colorMaskValid = 0;
@@ -485,6 +566,11 @@ jobs:
                   viewportValid = false;
                   scissorValid = false;
                   std::memset(bufTable, 0, sizeof(bufTable));
+                  std::memset(fboTable, 0, sizeof(fboTable));
+                  for (int i = 0; i < kUniformTableSz; ++i) {
+                      uniformTable[i].program = 0xFFFFFFFFu;
+                      uniformTable[i].loc = -1;
+                  }
               }
           };
 
@@ -511,10 +597,49 @@ jobs:
               return static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
           }
 
-          static void probe_gl_info_and_ext() {
+          static void boost_render_thread_once() {
+              if (tls_gl.renderThreadBoosted) return;
+              tls_gl.renderThreadBoosted = true;
+              if (setpriority(PRIO_PROCESS, 0, -8) != 0) {
+                  setpriority(PRIO_PROCESS, 0, -4);
+              }
+              // Ensure render thread isn't pinned only to LITTLE cores
+              long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+              if (ncpu > 1 && ncpu <= 32) {
+                  cpu_set_t set;
+                  CPU_ZERO(&set);
+                  for (long i = 0; i < ncpu; ++i) CPU_SET(i, &set);
+                  sched_setaffinity(0, sizeof(set), &set);
+              }
+          }
+
+          static void probe_gl_info_and_ext(EGLDisplay dpy, EGLSurface surf) {
+              if (!g_surfaceDestroyedSet.exchange(true, std::memory_order_acq_rel)) {
+                  void* eglLib = dlopen("libEGL.so", RTLD_NOLOAD | RTLD_NOW);
+                  if (!eglLib) eglLib = dlopen("libEGL.so", RTLD_NOW);
+                  if (eglLib) {
+                      orig_eglSurfaceAttrib = reinterpret_cast<FnEglSurfaceAttrib>(dlsym(eglLib, "eglSurfaceAttrib"));
+                      if (!orig_eglGetProcAddress) {
+                          orig_eglGetProcAddress = reinterpret_cast<FnEglGetProcAddress>(dlsym(eglLib, "eglGetProcAddress"));
+                      }
+                  }
+                  if (orig_eglSurfaceAttrib && dpy != EGL_NO_DISPLAY && surf != EGL_NO_SURFACE) {
+                      EGLBoolean ok = orig_eglSurfaceAttrib(dpy, surf, EGL_SWAP_BEHAVIOR, EGL_BUFFER_DESTROYED);
+                      mod_log("EGL_SWAP_BEHAVIOR=EGL_BUFFER_DESTROYED: %s", ok ? "OK" : "unsupported");
+                  }
+              }
+
               if (g_glProbed.exchange(true, std::memory_order_acq_rel)) return;
 
-              auto getStr = reinterpret_cast<FnGlGetString>(dlsym(RTLD_DEFAULT, "glGetString"));
+              FnGlGetString getStr = orig_glGetString;
+              if (!getStr) {
+                  void* glLib = dlopen("libGLESv2.so", RTLD_NOLOAD | RTLD_NOW);
+                  if (!glLib) glLib = dlopen("libGLESv2.so", RTLD_NOW);
+                  if (glLib) {
+                      getStr = reinterpret_cast<FnGlGetString>(dlsym(glLib, "glGetString"));
+                  }
+              }
+
               if (getStr) {
                   const char* vendor   = reinterpret_cast<const char*>(getStr(GL_VENDOR));
                   const char* renderer = reinterpret_cast<const char*>(getStr(GL_RENDERER));
@@ -525,71 +650,97 @@ jobs:
                           renderer ? renderer : "?",
                           version ? version : "?");
                   if (exts) {
-                      mod_log("EXTS: discard_fbo=%d vao=%d mapbuf=%d maprange=%d msaa_rtt=%d qcom_tile=%d",
+                      mod_log("EXTS: discard_fbo=%d vao=%d mapbuf=%d maprange=%d msaa_rtt=%d qcom_tile=%d aniso=%d",
                               std::strstr(exts, "GL_EXT_discard_framebuffer") != nullptr,
                               std::strstr(exts, "GL_OES_vertex_array_object") != nullptr,
                               std::strstr(exts, "GL_OES_mapbuffer") != nullptr,
                               std::strstr(exts, "GL_EXT_map_buffer_range") != nullptr,
                               std::strstr(exts, "multisampled_render_to_texture") != nullptr,
-                              std::strstr(exts, "GL_QCOM_tiled_rendering") != nullptr);
+                              std::strstr(exts, "GL_QCOM_tiled_rendering") != nullptr,
+                              std::strstr(exts, "GL_EXT_texture_filter_anisotropic") != nullptr);
+                  }
+              } else {
+                  mod_log("GPU probe: glGetString unavailable");
+              }
+
+              if (orig_eglGetProcAddress) {
+                  auto fn = reinterpret_cast<FnGlDiscardFramebufferEXT>(orig_eglGetProcAddress("glInvalidateFramebuffer"));
+                  const char* which = "glInvalidateFramebuffer";
+                  if (!fn) {
+                      fn = reinterpret_cast<FnGlDiscardFramebufferEXT>(orig_eglGetProcAddress("glDiscardFramebufferEXT"));
+                      which = "glDiscardFramebufferEXT";
+                  }
+                  g_discardFboFn.store(fn, std::memory_order_release);
+                  mod_log("Tile discard API: %s (%s)", fn ? which : "none", fn ? "ENABLED" : "not supported");
+              }
+          }
+
+          static void discard_fbo_depth_stencil(GLuint fbo) {
+              auto fn = g_discardFboFn.load(std::memory_order_acquire);
+              if (!fn) return;
+              if (fbo == 0 || fbo == 0xFFFFFFFFu) {
+                  // Default FBO 0: GL_DEPTH_EXT=0x1801, GL_STENCIL_EXT=0x1802
+                  static constexpr GLenum kDefAtt[2] = {0x1801, 0x1802};
+                  fn(GL_FRAMEBUFFER, 2, kDefAtt);
+                  g_discardsDone.fetch_add(1, std::memory_order_relaxed);
+              } else {
+                  const FboInfo& fi = tls_gl.fboTable[fbo & (kFboTableSz - 1)];
+                  if (fi.id == fbo) {
+                      GLenum att[2];
+                      GLsizei cnt = 0;
+                      if (fi.depthIsRenderbuf)   att[cnt++] = GL_DEPTH_ATTACHMENT;
+                      if (fi.stencilIsRenderbuf) att[cnt++] = GL_STENCIL_ATTACHMENT;
+                      if (cnt > 0) {
+                          fn(GL_FRAMEBUFFER, cnt, att);
+                          g_discardsDone.fetch_add(1, std::memory_order_relaxed);
+                      }
                   }
               }
-
-              auto gpa = reinterpret_cast<FnEglGetProcAddress>(dlsym(RTLD_DEFAULT, "eglGetProcAddress"));
-              if (gpa) {
-                  auto fn = reinterpret_cast<FnGlDiscardFramebufferEXT>(gpa("glDiscardFramebufferEXT"));
-                  g_discardFramebufferEXT.store(fn, std::memory_order_release);
-                  mod_log("glDiscardFramebufferEXT: %s", fn ? "AVAILABLE (enabled)" : "not supported");
-              }
           }
 
-          static void discard_default_fbo_depth_stencil() {
-              auto fn = g_discardFramebufferEXT.load(std::memory_order_acquire);
-              if (!fn) return;
-              static constexpr GLenum kAttachments[2] = {0x1801, 0x1802};
-              if (!tls_gl.valid || tls_gl.fbo == 0 || tls_gl.fbo == 0xFFFFFFFFu) {
-                  fn(GL_FRAMEBUFFER, 2, kAttachments);
-                  g_discardsDone.fetch_add(1, std::memory_order_relaxed);
-              }
-          }
-
-          static void record_frame_and_log() {
-              if (!tls_gl.renderThreadBoosted) {
-                  tls_gl.renderThreadBoosted = true;
-                  setpriority(PRIO_PROCESS, 0, -4);
-              }
-              uint64_t t = now_ns();
-              if (tls_gl.lastFrameNs != 0) {
-                  double dt_ms = static_cast<double>(t - tls_gl.lastFrameNs) * 1e-6;
+          static void record_swap_timing(uint64_t swapStartNs, uint64_t swapEndNs) {
+              boost_render_thread_once();
+              if (tls_gl.lastFrameEndNs != 0) {
+                  uint64_t frameNs = swapEndNs - tls_gl.lastFrameEndNs;
+                  uint64_t cpuNs   = (swapStartNs > tls_gl.lastFrameEndNs) ? (swapStartNs - tls_gl.lastFrameEndNs) : 0;
+                  uint64_t swapNs  = (swapEndNs > swapStartNs) ? (swapEndNs - swapStartNs) : 0;
+                  tls_gl.totalCpuNs += cpuNs;
+                  tls_gl.totalSwapNs += swapNs;
+                  double dt_ms = static_cast<double>(frameNs) * 1e-6;
                   if (dt_ms > tls_gl.maxFrameMs) tls_gl.maxFrameMs = dt_ms;
               }
-              tls_gl.lastFrameNs = t;
+              tls_gl.lastFrameEndNs = swapEndNs;
               tls_gl.frameCount++;
 
               if (tls_gl.lastReportNs == 0) {
-                  tls_gl.lastReportNs = t;
+                  tls_gl.lastReportNs = swapEndNs;
                   return;
               }
-              uint64_t elapsed = t - tls_gl.lastReportNs;
+              uint64_t elapsed = swapEndNs - tls_gl.lastReportNs;
               if (elapsed >= 5000000000ULL) {
                   double secs = static_cast<double>(elapsed) * 1e-9;
                   double fps = static_cast<double>(tls_gl.frameCount) / secs;
-                  double avg_ms = (tls_gl.frameCount > 0) ? (secs * 1000.0 / tls_gl.frameCount) : 0.0;
+                  double avg_ms  = (tls_gl.frameCount > 0) ? (secs * 1000.0 / tls_gl.frameCount) : 0.0;
+                  double cpu_ms  = (tls_gl.frameCount > 0) ? (static_cast<double>(tls_gl.totalCpuNs) * 1e-6 / tls_gl.frameCount) : 0.0;
+                  double swap_ms = (tls_gl.frameCount > 0) ? (static_cast<double>(tls_gl.totalSwapNs) * 1e-6 / tls_gl.frameCount) : 0.0;
                   uint64_t draws = g_drawCalls.exchange(0);
-                  double draws_per_frame = (tls_gl.frameCount > 0)
-                      ? static_cast<double>(draws) / tls_gl.frameCount : 0.0;
+                  double draws_pf = (tls_gl.frameCount > 0) ? (static_cast<double>(draws) / tls_gl.frameCount) : 0.0;
 
-                  mod_log("FPS=%.1f avg=%.1fms worst=%.1fms draws/f=%.0f | skipped: state=%llu getErr=%llu flush=%llu | orphans=%llu discards=%llu swappyBypass=%llu",
-                          fps, avg_ms, tls_gl.maxFrameMs, draws_per_frame,
+                  mod_log("FPS=%.1f avg=%.1fms (cpu=%.1fms swap=%.1fms) worst=%.1fms draws/f=%.0f | skip: st=%llu uni=%llu attr=%llu err=%llu fl=%llu | orph=%llu disc=%llu mip=%llu",
+                          fps, avg_ms, cpu_ms, swap_ms, tls_gl.maxFrameMs, draws_pf,
                           static_cast<unsigned long long>(g_stateSkipped.exchange(0)),
+                          static_cast<unsigned long long>(g_uniformSkipped.exchange(0)),
+                          static_cast<unsigned long long>(g_attribSkipped.exchange(0)),
                           static_cast<unsigned long long>(g_getErrorSkipped.exchange(0)),
                           static_cast<unsigned long long>(g_flushSkipped.exchange(0)),
                           static_cast<unsigned long long>(g_orphansDone.exchange(0)),
                           static_cast<unsigned long long>(g_discardsDone.exchange(0)),
-                          static_cast<unsigned long long>(g_swappyBypassed.exchange(0)));
+                          static_cast<unsigned long long>(g_texMipOpt.exchange(0)));
                   tls_gl.frameCount = 0;
+                  tls_gl.totalCpuNs = 0;
+                  tls_gl.totalSwapNs = 0;
                   tls_gl.maxFrameMs = 0.0;
-                  tls_gl.lastReportNs = t;
+                  tls_gl.lastReportNs = swapEndNs;
               }
           }
 
@@ -613,15 +764,14 @@ jobs:
           }
 
           static bool hook_SwappyGL_swap(EGLDisplay dpy, EGLSurface surf) {
-              probe_gl_info_and_ext();
-              discard_default_fbo_depth_stencil();
-              record_frame_and_log();
-
-              if (orig_eglSwapBuffers) {
-                  g_swappyBypassed.fetch_add(1, std::memory_order_relaxed);
-                  return orig_eglSwapBuffers(dpy, surf) == EGL_TRUE;
-              }
-              return orig_SwappyGL_swap ? orig_SwappyGL_swap(dpy, surf) : false;
+              probe_gl_info_and_ext(dpy, surf);
+              discard_fbo_depth_stencil(0);
+              uint64_t t0 = now_ns();
+              bool res = orig_eglSwapBuffers ? (orig_eglSwapBuffers(dpy, surf) == EGL_TRUE)
+                                             : (orig_SwappyGL_swap ? orig_SwappyGL_swap(dpy, surf) : false);
+              uint64_t t1 = now_ns();
+              record_swap_timing(t0, t1);
+              return res;
           }
 
           static EGLBoolean hook_eglSwapInterval(EGLDisplay dpy, EGLint /*interval*/) {
@@ -629,18 +779,26 @@ jobs:
           }
 
           static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
-              probe_gl_info_and_ext();
-              discard_default_fbo_depth_stencil();
-              record_frame_and_log();
-              return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surf) : EGL_FALSE;
+              probe_gl_info_and_ext(dpy, surf);
+              discard_fbo_depth_stencil(0);
+              uint64_t t0 = now_ns();
+              EGLBoolean res = orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surf) : EGL_FALSE;
+              uint64_t t1 = now_ns();
+              record_swap_timing(t0, t1);
+              return res;
           }
 
           static EGLBoolean hook_eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx) {
               EGLBoolean res = orig_eglMakeCurrent ? orig_eglMakeCurrent(dpy, draw, read, ctx) : EGL_FALSE;
               if (res == EGL_TRUE) {
                   tls_gl.reset();
-                  if (ctx != EGL_NO_CONTEXT && orig_eglSwapInterval) {
-                      orig_eglSwapInterval(dpy, 0);
+                  if (ctx != EGL_NO_CONTEXT) {
+                      if (orig_eglSwapInterval) orig_eglSwapInterval(dpy, 0);
+                      // Disable GL_DITHER on 32-bit RGBA8888 surfaces (saves fragment ALU on GLES2)
+                      if (orig_glDisable) {
+                          orig_glDisable(GL_DITHER);
+                          tls_gl.caps[5] = 0;
+                      }
                   }
               }
               return res;
@@ -664,6 +822,10 @@ jobs:
               g_flushSkipped.fetch_add(1, std::memory_order_relaxed);
           }
 
+          static void hook_glFinish() {
+              g_flushSkipped.fetch_add(1, std::memory_order_relaxed);
+          }
+
           static void hook_glDrawElements(GLenum mode, GLsizei count, GLenum type, const void* indices) {
               g_drawCalls.fetch_add(1, std::memory_order_relaxed);
               if (orig_glDrawElements) orig_glDrawElements(mode, count, type, indices);
@@ -674,22 +836,38 @@ jobs:
               if (orig_glDrawArrays) orig_glDrawArrays(mode, first, count);
           }
 
+          static void hook_glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, const void* indices, GLsizei primcount) {
+              g_drawCalls.fetch_add(1, std::memory_order_relaxed);
+              if (orig_glDrawElementsInstanced) orig_glDrawElementsInstanced(mode, count, type, indices, primcount);
+          }
+
           static void hook_glBufferData(GLenum target, GLsizeiptr size, const void* data, GLenum usage) {
-              if (orig_glBufferData) orig_glBufferData(target, size, data, usage);
-              if (!tls_gl.valid) return;
-              GLuint id = (target == GL_ARRAY_BUFFER) ? tls_gl.arrayBuf :
-                          (target == GL_ELEMENT_ARRAY_BUFFER) ? tls_gl.elemBuf : 0;
+              if (!orig_glBufferData) return;
+              GLuint id = tls_gl.valid
+                  ? ((target == GL_ARRAY_BUFFER) ? tls_gl.arrayBuf :
+                     (target == GL_ELEMENT_ARRAY_BUFFER) ? tls_gl.elemBuf : 0)
+                  : 0;
               if (id != 0 && id != 0xFFFFFFFFu) {
                   BufferInfo& slot = tls_gl.bufTable[id & (kBufTableSz - 1)];
+                  // If re-uploading same-size dynamic buffer with non-null data, orphan first
+                  if (data != nullptr && slot.id == id && slot.size == size &&
+                      usage != GL_STATIC_DRAW && size >= 512 && size <= (4 * 1024 * 1024)) {
+                      orig_glBufferData(target, size, nullptr, usage);
+                      orig_glBufferSubData ? orig_glBufferSubData(target, 0, size, data)
+                                           : orig_glBufferData(target, size, data, usage);
+                      g_orphansDone.fetch_add(1, std::memory_order_relaxed);
+                      return;
+                  }
                   slot.id = id;
                   slot.size = size;
                   slot.usage = usage;
               }
+              orig_glBufferData(target, size, data, usage);
           }
 
           static void hook_glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void* data) {
               if (!orig_glBufferSubData) return;
-              if (tls_gl.valid && offset == 0 && size >= 1024 && size <= (4 * 1024 * 1024) && orig_glBufferData) {
+              if (tls_gl.valid && offset == 0 && size >= 512 && size <= (4 * 1024 * 1024) && orig_glBufferData) {
                   GLuint id = (target == GL_ARRAY_BUFFER) ? tls_gl.arrayBuf :
                               (target == GL_ELEMENT_ARRAY_BUFFER) ? tls_gl.elemBuf : 0;
                   if (id != 0 && id != 0xFFFFFFFFu) {
@@ -703,6 +881,212 @@ jobs:
               orig_glBufferSubData(target, offset, size, data);
           }
 
+          // Mipmap-filter bandwidth optimizer (cuts fragment texel fetches in half on GLES2 tiled GPUs)
+          static void hook_glTexParameteri(GLenum target, GLenum pname, GLint param) {
+              if (pname == GL_TEXTURE_MIN_FILTER) {
+                  if (param == GL_LINEAR_MIPMAP_LINEAR) {
+                      param = GL_LINEAR_MIPMAP_NEAREST;
+                      g_texMipOpt.fetch_add(1, std::memory_order_relaxed);
+                  } else if (param == GL_NEAREST_MIPMAP_LINEAR) {
+                      param = GL_NEAREST_MIPMAP_NEAREST;
+                      g_texMipOpt.fetch_add(1, std::memory_order_relaxed);
+                  }
+              }
+              if (orig_glTexParameteri) orig_glTexParameteri(target, pname, param);
+          }
+
+          static void hook_glTexParameterf(GLenum target, GLenum pname, GLfloat param) {
+              // GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE
+              if (pname == 0x84FE && param > 1.0f) {
+                  param = 1.0f;
+                  g_texMipOpt.fetch_add(1, std::memory_order_relaxed);
+              }
+              if (orig_glTexParameterf) orig_glTexParameterf(target, pname, param);
+          }
+
+          static void hook_glFramebufferRenderbuffer(GLenum target, GLenum attachment, GLenum rbTarget, GLuint rb) {
+              if (orig_glFramebufferRenderbuf) orig_glFramebufferRenderbuf(target, attachment, rbTarget, rb);
+              if (tls_gl.valid && target == GL_FRAMEBUFFER && tls_gl.fbo != 0 && tls_gl.fbo != 0xFFFFFFFFu) {
+                  FboInfo& fi = tls_gl.fboTable[tls_gl.fbo & (kFboTableSz - 1)];
+                  if (fi.id != tls_gl.fbo) {
+                      fi.id = tls_gl.fbo;
+                      fi.depthIsRenderbuf = false;
+                      fi.stencilIsRenderbuf = false;
+                  }
+                  if (attachment == GL_DEPTH_ATTACHMENT)   fi.depthIsRenderbuf = (rb != 0);
+                  if (attachment == GL_STENCIL_ATTACHMENT) fi.stencilIsRenderbuf = (rb != 0);
+              }
+          }
+
+          static void hook_glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint tex, GLint level) {
+              if (orig_glFramebufferTexture2D) orig_glFramebufferTexture2D(target, attachment, textarget, tex, level);
+              if (tls_gl.valid && target == GL_FRAMEBUFFER && tls_gl.fbo != 0 && tls_gl.fbo != 0xFFFFFFFFu) {
+                  FboInfo& fi = tls_gl.fboTable[tls_gl.fbo & (kFboTableSz - 1)];
+                  if (fi.id == tls_gl.fbo) {
+                      // Never discard depth/stencil if backed by a readable texture
+                      if (attachment == GL_DEPTH_ATTACHMENT)   fi.depthIsRenderbuf = false;
+                      if (attachment == GL_STENCIL_ATTACHMENT) fi.stencilIsRenderbuf = false;
+                  }
+              }
+          }
+
+          static void hook_glBindFramebuffer(GLenum target, GLuint framebuffer) {
+              if (tls_gl.valid && target == GL_FRAMEBUFFER) {
+                  if (tls_gl.fbo == framebuffer) {
+                      g_stateSkipped.fetch_add(1, std::memory_order_relaxed);
+                      return;
+                  }
+                  // Before leaving an offscreen FBO, discard its non-texture depth/stencil renderbuffers
+                  if (tls_gl.fbo != 0 && tls_gl.fbo != 0xFFFFFFFFu) {
+                      discard_fbo_depth_stencil(tls_gl.fbo);
+                  }
+                  tls_gl.fbo = framebuffer;
+              }
+              if (orig_glBindFramebuffer) orig_glBindFramebuffer(target, framebuffer);
+          }
+
+          static void hook_glDeleteFramebuffers(GLsizei n, const GLuint* framebuffers) {
+              if (tls_gl.valid && framebuffers && n > 0) {
+                  for (GLsizei i = 0; i < n; ++i) {
+                      GLuint id = framebuffers[i];
+                      if (tls_gl.fbo == id) tls_gl.fbo = 0xFFFFFFFFu;
+                      FboInfo& fi = tls_gl.fboTable[id & (kFboTableSz - 1)];
+                      if (fi.id == id) fi.id = 0;
+                  }
+              }
+              if (orig_glDeleteFramebuffers) orig_glDeleteFramebuffers(n, framebuffers);
+          }
+
+          // ---- Vertex Attribute Pointer & Enable/Disable Deduplication ----
+          static void hook_glEnableVertexAttribArray(GLuint index) {
+              if (tls_gl.valid && index < kMaxAttribs) {
+                  if (tls_gl.attribEnabled[index] == 1) {
+                      g_attribSkipped.fetch_add(1, std::memory_order_relaxed);
+                      return;
+                  }
+                  tls_gl.attribEnabled[index] = 1;
+              }
+              if (orig_glEnableVertexAttrib) orig_glEnableVertexAttrib(index);
+          }
+
+          static void hook_glDisableVertexAttribArray(GLuint index) {
+              if (tls_gl.valid && index < kMaxAttribs) {
+                  if (tls_gl.attribEnabled[index] == 0) {
+                      g_attribSkipped.fetch_add(1, std::memory_order_relaxed);
+                      return;
+                  }
+                  tls_gl.attribEnabled[index] = 0;
+              }
+              if (orig_glDisableVertexAttrib) orig_glDisableVertexAttrib(index);
+          }
+
+          static void hook_glVertexAttribPointer(GLuint index, GLint size, GLenum type,
+                                                 GLboolean normalized, GLsizei stride, const void* ptr) {
+              if (tls_gl.valid && index < kMaxAttribs &&
+                  tls_gl.arrayBuf != 0 && tls_gl.arrayBuf != 0xFFFFFFFFu) {
+                  AttribState& a = tls_gl.attribs[index];
+                  if (a.valid && a.vbo == tls_gl.arrayBuf && a.size == size && a.type == type &&
+                      a.normalized == normalized && a.stride == stride && a.ptr == ptr) {
+                      g_attribSkipped.fetch_add(1, std::memory_order_relaxed);
+                      return;
+                  }
+                  a.valid = true;
+                  a.vbo = tls_gl.arrayBuf;
+                  a.size = size;
+                  a.type = type;
+                  a.normalized = normalized;
+                  a.stride = stride;
+                  a.ptr = ptr;
+              } else if (tls_gl.valid && index < kMaxAttribs) {
+                  tls_gl.attribs[index].valid = false;
+              }
+              if (orig_glVertexAttribPointer) orig_glVertexAttribPointer(index, size, type, normalized, stride, ptr);
+          }
+
+          // ---- Per-Program Uniform Shadow Cache ----
+          static inline uint32_t uniform_slot_idx(GLuint prog, GLint loc) {
+              return ((prog * 31u) ^ static_cast<uint32_t>(loc)) & (kUniformTableSz - 1);
+          }
+
+          static void hook_glUniform1i(GLint loc, GLint v0) {
+              if (tls_gl.valid && loc >= 0 && tls_gl.program != 0 && tls_gl.program != 0xFFFFFFFFu) {
+                  UniformCacheEntry& e = tls_gl.uniformTable[uniform_slot_idx(tls_gl.program, loc)];
+                  float fv;
+                  std::memcpy(&fv, &v0, sizeof(v0));
+                  if (e.program == tls_gl.program && e.loc == loc && e.kind == 1 && e.count == 1 &&
+                      std::memcmp(&e.data[0], &fv, sizeof(fv)) == 0) {
+                      g_uniformSkipped.fetch_add(1, std::memory_order_relaxed);
+                      return;
+                  }
+                  e.program = tls_gl.program;
+                  e.loc = loc;
+                  e.kind = 1;
+                  e.count = 1;
+                  e.data[0] = fv;
+              }
+              if (orig_glUniform1i) orig_glUniform1i(loc, v0);
+          }
+
+          static void hook_glUniform1iv(GLint loc, GLsizei count, const GLint* value) {
+              if (tls_gl.valid && loc >= 0 && tls_gl.program != 0 && tls_gl.program != 0xFFFFFFFFu) {
+                  UniformCacheEntry& e = tls_gl.uniformTable[uniform_slot_idx(tls_gl.program, loc)];
+                  if (e.program == tls_gl.program && e.loc == loc) e.program = 0xFFFFFFFFu;
+              }
+              if (orig_glUniform1iv) orig_glUniform1iv(loc, count, value);
+          }
+
+          static void hook_glUniform4fv(GLint loc, GLsizei count, const GLfloat* value) {
+              if (tls_gl.valid && value && loc >= 0 && count >= 1 && count <= 4 &&
+                  tls_gl.program != 0 && tls_gl.program != 0xFFFFFFFFu) {
+                  UniformCacheEntry& e = tls_gl.uniformTable[uniform_slot_idx(tls_gl.program, loc)];
+                  const size_t bytes = static_cast<size_t>(count) * 4 * sizeof(float);
+                  if (e.program == tls_gl.program && e.loc == loc && e.kind == 2 && e.count == count &&
+                      std::memcmp(e.data, value, bytes) == 0) {
+                      g_uniformSkipped.fetch_add(1, std::memory_order_relaxed);
+                      return;
+                  }
+                  e.program = tls_gl.program;
+                  e.loc = loc;
+                  e.kind = 2;
+                  e.count = static_cast<uint8_t>(count);
+                  std::memcpy(e.data, value, bytes);
+              } else if (tls_gl.valid && loc >= 0 && tls_gl.program != 0 && tls_gl.program != 0xFFFFFFFFu) {
+                  UniformCacheEntry& e = tls_gl.uniformTable[uniform_slot_idx(tls_gl.program, loc)];
+                  if (e.program == tls_gl.program && e.loc == loc) e.program = 0xFFFFFFFFu;
+              }
+              if (orig_glUniform4fv) orig_glUniform4fv(loc, count, value);
+          }
+
+          static void hook_glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat* value) {
+              if (tls_gl.valid && loc >= 0 && tls_gl.program != 0 && tls_gl.program != 0xFFFFFFFFu) {
+                  UniformCacheEntry& e = tls_gl.uniformTable[uniform_slot_idx(tls_gl.program, loc)];
+                  if (e.program == tls_gl.program && e.loc == loc) e.program = 0xFFFFFFFFu;
+              }
+              if (orig_glUniformMatrix3fv) orig_glUniformMatrix3fv(loc, count, transpose, value);
+          }
+
+          static void hook_glUniformMatrix4fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat* value) {
+              if (tls_gl.valid && value && loc >= 0 && count == 1 && transpose == GL_FALSE &&
+                  tls_gl.program != 0 && tls_gl.program != 0xFFFFFFFFu) {
+                  UniformCacheEntry& e = tls_gl.uniformTable[uniform_slot_idx(tls_gl.program, loc)];
+                  if (e.program == tls_gl.program && e.loc == loc && e.kind == 3 && e.count == 1 &&
+                      std::memcmp(e.data, value, 16 * sizeof(float)) == 0) {
+                      g_uniformSkipped.fetch_add(1, std::memory_order_relaxed);
+                      return;
+                  }
+                  e.program = tls_gl.program;
+                  e.loc = loc;
+                  e.kind = 3;
+                  e.count = 1;
+                  std::memcpy(e.data, value, 16 * sizeof(float));
+              } else if (tls_gl.valid && loc >= 0 && tls_gl.program != 0 && tls_gl.program != 0xFFFFFFFFu) {
+                  UniformCacheEntry& e = tls_gl.uniformTable[uniform_slot_idx(tls_gl.program, loc)];
+                  if (e.program == tls_gl.program && e.loc == loc) e.program = 0xFFFFFFFFu;
+              }
+              if (orig_glUniformMatrix4fv) orig_glUniformMatrix4fv(loc, count, transpose, value);
+          }
+
+          // ---- Core State Cache Hooks ----
           static void hook_glUseProgram(GLuint program) {
               if (tls_gl.valid && tls_gl.program == program) {
                   g_stateSkipped.fetch_add(1, std::memory_order_relaxed);
@@ -712,8 +1096,16 @@ jobs:
               if (orig_glUseProgram) orig_glUseProgram(program);
           }
 
+          static void hook_glLinkProgram(GLuint program) {
+              if (tls_gl.valid) tls_gl.clear_uniforms_for_program(program);
+              if (orig_glLinkProgram) orig_glLinkProgram(program);
+          }
+
           static void hook_glDeleteProgram(GLuint program) {
-              if (tls_gl.valid && tls_gl.program == program) tls_gl.program = 0xFFFFFFFFu;
+              if (tls_gl.valid) {
+                  if (tls_gl.program == program) tls_gl.program = 0xFFFFFFFFu;
+                  tls_gl.clear_uniforms_for_program(program);
+              }
               if (orig_glDeleteProgram) orig_glDeleteProgram(program);
           }
 
@@ -790,32 +1182,21 @@ jobs:
                       if (tls_gl.elemBuf == id) tls_gl.elemBuf = 0xFFFFFFFFu;
                       BufferInfo& slot = tls_gl.bufTable[id & (kBufTableSz - 1)];
                       if (slot.id == id) slot.id = 0;
+                      for (int a = 0; a < kMaxAttribs; ++a) {
+                          if (tls_gl.attribs[a].valid && tls_gl.attribs[a].vbo == id) {
+                              tls_gl.attribs[a].valid = false;
+                          }
+                      }
                   }
               }
               if (orig_glDeleteBuffers) orig_glDeleteBuffers(n, buffers);
           }
 
-          static void hook_glBindFramebuffer(GLenum target, GLuint framebuffer) {
-              if (tls_gl.valid && target == GL_FRAMEBUFFER) {
-                  if (tls_gl.fbo == framebuffer) {
-                      g_stateSkipped.fetch_add(1, std::memory_order_relaxed);
-                      return;
-                  }
-                  tls_gl.fbo = framebuffer;
-              }
-              if (orig_glBindFramebuffer) orig_glBindFramebuffer(target, framebuffer);
-          }
-
-          static void hook_glDeleteFramebuffers(GLsizei n, const GLuint* framebuffers) {
-              if (tls_gl.valid && framebuffers && n > 0) {
-                  for (GLsizei i = 0; i < n; ++i) {
-                      if (tls_gl.fbo == framebuffers[i]) tls_gl.fbo = 0xFFFFFFFFu;
-                  }
-              }
-              if (orig_glDeleteFramebuffers) orig_glDeleteFramebuffers(n, framebuffers);
-          }
-
           static void hook_glEnable(GLenum cap) {
+              if (cap == GL_DITHER) {
+                  g_stateSkipped.fetch_add(1, std::memory_order_relaxed);
+                  return;
+              }
               int idx = cap_to_index(cap);
               if (tls_gl.valid && idx >= 0) {
                   if (tls_gl.caps[idx] == 1) {
@@ -935,11 +1316,44 @@ jobs:
               if (orig_glScissor) orig_glScissor(x, y, w, h);
           }
 
+          // Intercept dynamically resolved GLES2/3 function pointers loaded by bgfx via eglGetProcAddress
+          static __eglMustCastToProperFunctionPointerType hook_eglGetProcAddress(const char* name) {
+              auto real_fn = orig_eglGetProcAddress ? orig_eglGetProcAddress(name) : nullptr;
+              if (!name || !real_fn) return real_fn;
+
+              auto intercept = [&](const char* target, auto& orig_slot, auto hook_ptr) -> __eglMustCastToProperFunctionPointerType {
+                  if (std::strcmp(name, target) == 0) {
+                      if (!orig_slot) orig_slot = reinterpret_cast<decltype(orig_slot)>(real_fn);
+                      g_procIntercepts.fetch_add(1, std::memory_order_relaxed);
+                      return reinterpret_cast<__eglMustCastToProperFunctionPointerType>(hook_ptr);
+                  }
+                  return nullptr;
+              };
+
+              if (auto r = intercept("glDrawElements", orig_glDrawElements, hook_glDrawElements)) return r;
+              if (auto r = intercept("glDrawArrays", orig_glDrawArrays, hook_glDrawArrays)) return r;
+              if (auto r = intercept("glDrawElementsInstanced", orig_glDrawElementsInstanced, hook_glDrawElementsInstanced)) return r;
+              if (auto r = intercept("glDrawElementsInstancedEXT", orig_glDrawElementsInstanced, hook_glDrawElementsInstanced)) return r;
+              if (auto r = intercept("glBufferData", orig_glBufferData, hook_glBufferData)) return r;
+              if (auto r = intercept("glBufferSubData", orig_glBufferSubData, hook_glBufferSubData)) return r;
+              if (auto r = intercept("glGetError", orig_glGetError, hook_glGetError)) return r;
+              if (auto r = intercept("glFlush", orig_glFlush, hook_glFlush)) return r;
+              if (auto r = intercept("glFinish", orig_glFinish, hook_glFinish)) return r;
+              if (auto r = intercept("glUniform1i", orig_glUniform1i, hook_glUniform1i)) return r;
+              if (auto r = intercept("glUniform4fv", orig_glUniform4fv, hook_glUniform4fv)) return r;
+              if (auto r = intercept("glUniformMatrix4fv", orig_glUniformMatrix4fv, hook_glUniformMatrix4fv)) return r;
+              if (auto r = intercept("glVertexAttribPointer", orig_glVertexAttribPointer, hook_glVertexAttribPointer)) return r;
+              if (auto r = intercept("glEnableVertexAttribArray", orig_glEnableVertexAttrib, hook_glEnableVertexAttribArray)) return r;
+              if (auto r = intercept("glDisableVertexAttribArray", orig_glDisableVertexAttrib, hook_glDisableVertexAttribArray)) return r;
+              return real_fn;
+          }
+
           static levi_hook::GotHookEntry g_hooks[] = {
               {"eglSwapBuffers",                    reinterpret_cast<void*>(hook_eglSwapBuffers),                    reinterpret_cast<void**>(&orig_eglSwapBuffers),          false},
               {"eglSwapInterval",                   reinterpret_cast<void*>(hook_eglSwapInterval),                   reinterpret_cast<void**>(&orig_eglSwapInterval),         false},
               {"eglMakeCurrent",                    reinterpret_cast<void*>(hook_eglMakeCurrent),                    reinterpret_cast<void**>(&orig_eglMakeCurrent),          false},
               {"eglDestroyContext",                 reinterpret_cast<void*>(hook_eglDestroyContext),                 reinterpret_cast<void**>(&orig_eglDestroyContext),       false},
+              {"eglGetProcAddress",                 reinterpret_cast<void*>(hook_eglGetProcAddress),                 reinterpret_cast<void**>(&orig_eglGetProcAddress),       false},
               {"SwappyGL_init",                     reinterpret_cast<void*>(hook_SwappyGL_init),                     reinterpret_cast<void**>(&orig_SwappyGL_init),           false},
               {"SwappyGL_swap",                     reinterpret_cast<void*>(hook_SwappyGL_swap),                     reinterpret_cast<void**>(&orig_SwappyGL_swap),           false},
               {"SwappyGL_setAutoSwapInterval",      reinterpret_cast<void*>(hook_SwappyGL_setAutoSwapInterval),      reinterpret_cast<void**>(&orig_SwappyGL_setAutoSwap),    false},
@@ -950,7 +1364,12 @@ jobs:
               {"glDrawArrays",                      reinterpret_cast<void*>(hook_glDrawArrays),                      reinterpret_cast<void**>(&orig_glDrawArrays),            false},
               {"glBufferData",                      reinterpret_cast<void*>(hook_glBufferData),                      reinterpret_cast<void**>(&orig_glBufferData),            false},
               {"glBufferSubData",                   reinterpret_cast<void*>(hook_glBufferSubData),                   reinterpret_cast<void**>(&orig_glBufferSubData),         false},
+              {"glTexParameteri",                   reinterpret_cast<void*>(hook_glTexParameteri),                   reinterpret_cast<void**>(&orig_glTexParameteri),         false},
+              {"glTexParameterf",                   reinterpret_cast<void*>(hook_glTexParameterf),                   reinterpret_cast<void**>(&orig_glTexParameterf),         false},
+              {"glFramebufferRenderbuffer",         reinterpret_cast<void*>(hook_glFramebufferRenderbuffer),         reinterpret_cast<void**>(&orig_glFramebufferRenderbuf),  false},
+              {"glFramebufferTexture2D",            reinterpret_cast<void*>(hook_glFramebufferTexture2D),            reinterpret_cast<void**>(&orig_glFramebufferTexture2D),  false},
               {"glUseProgram",                      reinterpret_cast<void*>(hook_glUseProgram),                      reinterpret_cast<void**>(&orig_glUseProgram),            false},
+              {"glLinkProgram",                     reinterpret_cast<void*>(hook_glLinkProgram),                     reinterpret_cast<void**>(&orig_glLinkProgram),           false},
               {"glDeleteProgram",                   reinterpret_cast<void*>(hook_glDeleteProgram),                   reinterpret_cast<void**>(&orig_glDeleteProgram),         false},
               {"glActiveTexture",                   reinterpret_cast<void*>(hook_glActiveTexture),                   reinterpret_cast<void**>(&orig_glActiveTexture),         false},
               {"glBindTexture",                     reinterpret_cast<void*>(hook_glBindTexture),                     reinterpret_cast<void**>(&orig_glBindTexture),           false},
@@ -970,6 +1389,14 @@ jobs:
               {"glBlendEquationSeparate",           reinterpret_cast<void*>(hook_glBlendEquationSeparate),           reinterpret_cast<void**>(&orig_glBlendEquationSeparate), false},
               {"glViewport",                        reinterpret_cast<void*>(hook_glViewport),                        reinterpret_cast<void**>(&orig_glViewport),              false},
               {"glScissor",                         reinterpret_cast<void*>(hook_glScissor),                         reinterpret_cast<void**>(&orig_glScissor),               false},
+              {"glVertexAttribPointer",             reinterpret_cast<void*>(hook_glVertexAttribPointer),             reinterpret_cast<void**>(&orig_glVertexAttribPointer),   false},
+              {"glEnableVertexAttribArray",         reinterpret_cast<void*>(hook_glEnableVertexAttribArray),         reinterpret_cast<void**>(&orig_glEnableVertexAttrib),    false},
+              {"glDisableVertexAttribArray",        reinterpret_cast<void*>(hook_glDisableVertexAttribArray),        reinterpret_cast<void**>(&orig_glDisableVertexAttrib),   false},
+              {"glUniform1i",                       reinterpret_cast<void*>(hook_glUniform1i),                       reinterpret_cast<void**>(&orig_glUniform1i),             false},
+              {"glUniform1iv",                      reinterpret_cast<void*>(hook_glUniform1iv),                      reinterpret_cast<void**>(&orig_glUniform1iv),            false},
+              {"glUniform4fv",                      reinterpret_cast<void*>(hook_glUniform4fv),                      reinterpret_cast<void**>(&orig_glUniform4fv),            false},
+              {"glUniformMatrix3fv",                reinterpret_cast<void*>(hook_glUniformMatrix3fv),                reinterpret_cast<void**>(&orig_glUniformMatrix3fv),      false},
+              {"glUniformMatrix4fv",                reinterpret_cast<void*>(hook_glUniformMatrix4fv),                reinterpret_cast<void**>(&orig_glUniformMatrix4fv),      false},
           };
 
           static void log_hook_summary(size_t installed, size_t total) {
@@ -1001,7 +1428,7 @@ jobs:
               if (g_started.test_and_set(std::memory_order_acq_rel)) return;
               char pkg[256];
               get_package_name(pkg, sizeof(pkg));
-              mod_log("=== LeviFPSBoost ARMv7 started (pkg=%s) ===", pkg);
+              mod_log("=== LeviFPSBoost v2 ARMv7 started (pkg=%s) ===", pkg);
               constexpr size_t kTotal = sizeof(g_hooks) / sizeof(g_hooks[0]);
               size_t installed = levi_hook::install_got_hooks("libminecraftpe.so", g_hooks, kTotal);
               if (installed > 0) {
@@ -1047,7 +1474,7 @@ jobs:
         run: |
           READELF="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           {
-            echo "## LeviFPSBoost ARMv7 Mod Build Summary"
+            echo "## LeviFPSBoost v2 ARMv7 Mod Build Summary"
             echo "### Binary Info"
             echo '```'
             file dist/libLeviFPSBoost.so
@@ -1059,7 +1486,7 @@ jobs:
             echo '```'
             echo "### Exported Symbols"
             echo '```'
-            "$READELF" --dyn-syms dist/libLeviFPSBoost.so | grep -E "mod_init|FUNC" | head -n 30 || true
+            "$READELF" --dyn-syms dist/libLeviFPSBoost.so | grep -E "mod_init|FUNC" | head -n 35 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
