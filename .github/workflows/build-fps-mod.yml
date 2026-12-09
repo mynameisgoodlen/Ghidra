@@ -72,8 +72,6 @@ jobs:
               bool installed;
           };
 
-          // Patches matching .got.plt slots in a loaded ELF32 shared library (e.g. "libminecraftpe.so").
-          // Returns number of hooks successfully installed.
           size_t install_got_hooks(const char* lib_substring, GotHookEntry* entries, size_t count);
 
           } // namespace levi_hook
@@ -89,7 +87,6 @@ jobs:
           #include <sys/mman.h>
           #include <unistd.h>
 
-          #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "LeviFPSBoost", __VA_ARGS__)
           #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "LeviFPSBoost", __VA_ARGS__)
 
           namespace levi_hook {
@@ -223,18 +220,103 @@ jobs:
           #include <GLES2/gl2.h>
           #include <android/log.h>
           #include <atomic>
+          #include <cstdarg>
           #include <cstdint>
+          #include <cstdio>
           #include <cstring>
           #include <ctime>
           #include <dlfcn.h>
           #include <pthread.h>
           #include <sys/resource.h>
+          #include <sys/stat.h>
           #include <unistd.h>
 
-          #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "LeviFPSBoost", __VA_ARGS__)
-          #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "LeviFPSBoost", __VA_ARGS__)
-
           namespace {
+
+          // ---- File + Logcat Logger (writes to Android/media/<pkg>/LeviFPSBoost.log) ----
+          pthread_mutex_t g_logMutex = PTHREAD_MUTEX_INITIALIZER;
+          FILE* g_logFile = nullptr;
+          char g_logPath[512] = {0};
+
+          static void get_package_name(char* out, size_t out_sz) {
+              std::snprintf(out, out_sz, "org.levimc.launcher");
+              FILE* f = std::fopen("/proc/self/cmdline", "r");
+              if (!f) return;
+              char buf[256] = {0};
+              size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+              std::fclose(f);
+              if (n > 0 && buf[0] != '\0') {
+                  buf[n] = '\0';
+                  // Strip optional ":process" suffix
+                  char* colon = std::strchr(buf, ':');
+                  if (colon) *colon = '\0';
+                  std::snprintf(out, out_sz, "%s", buf);
+              }
+          }
+
+          static void ensure_dir(const char* path) {
+              char tmp[512];
+              std::snprintf(tmp, sizeof(tmp), "%s", path);
+              for (char* p = tmp + 1; *p; ++p) {
+                  if (*p == '/') {
+                      *p = '\0';
+                      mkdir(tmp, 0775);
+                      *p = '/';
+                  }
+              }
+              mkdir(tmp, 0775);
+          }
+
+          static void open_log_file_locked() {
+              if (g_logFile) return;
+              char pkg[256];
+              get_package_name(pkg, sizeof(pkg));
+
+              const char* dirs[3];
+              char dir0[512], dir1[512], dir2[512];
+              std::snprintf(dir0, sizeof(dir0), "/storage/emulated/0/Android/media/%s", pkg);
+              std::snprintf(dir1, sizeof(dir1), "/storage/emulated/0/Android/data/%s/files", pkg);
+              std::snprintf(dir2, sizeof(dir2), "/storage/emulated/0/Download");
+              dirs[0] = dir0;
+              dirs[1] = dir1;
+              dirs[2] = dir2;
+
+              for (int i = 0; i < 3; ++i) {
+                  ensure_dir(dirs[i]);
+                  char candidate[512];
+                  std::snprintf(candidate, sizeof(candidate), "%s/LeviFPSBoost.log", dirs[i]);
+                  FILE* f = std::fopen(candidate, "w");
+                  if (f) {
+                      g_logFile = f;
+                      std::snprintf(g_logPath, sizeof(g_logPath), "%s", candidate);
+                      __android_log_print(ANDROID_LOG_INFO, "LeviFPSBoost", "Logging to %s", g_logPath);
+                      break;
+                  }
+              }
+          }
+
+          static void mod_log(const char* fmt, ...) {
+              char msg[1024];
+              va_list ap;
+              va_start(ap, fmt);
+              std::vsnprintf(msg, sizeof(msg), fmt, ap);
+              va_end(ap);
+
+              __android_log_print(ANDROID_LOG_INFO, "LeviFPSBoost", "%s", msg);
+
+              pthread_mutex_lock(&g_logMutex);
+              open_log_file_locked();
+              if (g_logFile) {
+                  struct timespec ts;
+                  clock_gettime(CLOCK_REALTIME, &ts);
+                  struct tm tm_now;
+                  localtime_r(&ts.tv_sec, &tm_now);
+                  std::fprintf(g_logFile, "[%02d:%02d:%02d] %s\n",
+                               tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec, msg);
+                  std::fflush(g_logFile);
+              }
+              pthread_mutex_unlock(&g_logMutex);
+          }
 
           // ---- Function pointer types for hooked GOT.PLT symbols in libminecraftpe.so ----
           using FnEglSwapBuffers          = EGLBoolean (*)(EGLDisplay, EGLSurface);
@@ -249,7 +331,10 @@ jobs:
           using FnSwappyGLSetMaxAutoNS    = void (*)(uint64_t);
 
           using FnGlGetError              = GLenum (*)();
+          using FnGlGetString             = const GLubyte* (*)(GLenum);
           using FnGlFlush                 = void (*)();
+          using FnGlDrawElements          = void (*)(GLenum, GLsizei, GLenum, const void*);
+          using FnGlDrawArrays            = void (*)(GLenum, GLint, GLsizei);
           using FnGlUseProgram            = void (*)(GLuint);
           using FnGlDeleteProgram         = void (*)(GLuint);
           using FnGlActiveTexture         = void (*)(GLenum);
@@ -287,6 +372,8 @@ jobs:
 
           FnGlGetError              orig_glGetError              = nullptr;
           FnGlFlush                 orig_glFlush                 = nullptr;
+          FnGlDrawElements          orig_glDrawElements          = nullptr;
+          FnGlDrawArrays            orig_glDrawArrays            = nullptr;
           FnGlUseProgram            orig_glUseProgram            = nullptr;
           FnGlDeleteProgram         orig_glDeleteProgram         = nullptr;
           FnGlActiveTexture         orig_glActiveTexture         = nullptr;
@@ -310,11 +397,11 @@ jobs:
           FnGlViewport              orig_glViewport              = nullptr;
           FnGlScissor               orig_glScissor               = nullptr;
 
-          // Dynamically resolved GLES2 tile-discard extension
           std::atomic<FnGlDiscardFramebufferEXT> g_discardFramebufferEXT{nullptr};
-          std::atomic<bool> g_discardProbed{false};
+          std::atomic<bool> g_glProbed{false};
 
-          // ---- Telemetry counters (logged every 5s to logcat) ----
+          // ---- Telemetry counters ----
+          std::atomic<uint64_t> g_drawCalls{0};
           std::atomic<uint64_t> g_stateSkipped{0};
           std::atomic<uint64_t> g_getErrorSkipped{0};
           std::atomic<uint64_t> g_flushSkipped{0};
@@ -326,7 +413,7 @@ jobs:
           // ---- Thread-local GLES2 Shadow State Cache ----
           constexpr int kMaxTexUnits = 32;
           constexpr int kCapCount    = 9;
-          constexpr int kBufTableSz  = 256; // Power of 2
+          constexpr int kBufTableSz  = 256;
 
           struct BufferInfo {
               GLuint id = 0;
@@ -347,7 +434,7 @@ jobs:
               GLuint tex2D[kMaxTexUnits];
               GLuint texCube[kMaxTexUnits];
 
-              int8_t caps[kCapCount]; // -1 unknown, 0 disabled, 1 enabled
+              int8_t caps[kCapCount];
 
               int8_t depthMask = -1;
               GLenum depthFunc = 0xFFFFFFFFu;
@@ -371,7 +458,6 @@ jobs:
 
               BufferInfo bufTable[kBufTableSz];
 
-              // Frame-time metrics
               uint64_t lastReportNs = 0;
               uint64_t lastFrameNs = 0;
               uint32_t frameCount = 0;
@@ -425,20 +511,41 @@ jobs:
               return static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
           }
 
-          static void probe_discard_ext() {
-              if (g_discardProbed.exchange(true, std::memory_order_acq_rel)) return;
+          static void probe_gl_info_and_ext() {
+              if (g_glProbed.exchange(true, std::memory_order_acq_rel)) return;
+
+              auto getStr = reinterpret_cast<FnGlGetString>(dlsym(RTLD_DEFAULT, "glGetString"));
+              if (getStr) {
+                  const char* vendor   = reinterpret_cast<const char*>(getStr(GL_VENDOR));
+                  const char* renderer = reinterpret_cast<const char*>(getStr(GL_RENDERER));
+                  const char* version  = reinterpret_cast<const char*>(getStr(GL_VERSION));
+                  const char* exts     = reinterpret_cast<const char*>(getStr(GL_EXTENSIONS));
+                  mod_log("GPU: %s | %s | %s",
+                          vendor ? vendor : "?",
+                          renderer ? renderer : "?",
+                          version ? version : "?");
+                  if (exts) {
+                      mod_log("EXTS: discard_fbo=%d vao=%d mapbuf=%d maprange=%d msaa_rtt=%d qcom_tile=%d",
+                              std::strstr(exts, "GL_EXT_discard_framebuffer") != nullptr,
+                              std::strstr(exts, "GL_OES_vertex_array_object") != nullptr,
+                              std::strstr(exts, "GL_OES_mapbuffer") != nullptr,
+                              std::strstr(exts, "GL_EXT_map_buffer_range") != nullptr,
+                              std::strstr(exts, "multisampled_render_to_texture") != nullptr,
+                              std::strstr(exts, "GL_QCOM_tiled_rendering") != nullptr);
+                  }
+              }
+
               auto gpa = reinterpret_cast<FnEglGetProcAddress>(dlsym(RTLD_DEFAULT, "eglGetProcAddress"));
               if (gpa) {
                   auto fn = reinterpret_cast<FnGlDiscardFramebufferEXT>(gpa("glDiscardFramebufferEXT"));
                   g_discardFramebufferEXT.store(fn, std::memory_order_release);
-                  LOGI("glDiscardFramebufferEXT: %s", fn ? "AVAILABLE (enabled)" : "not supported by driver");
+                  mod_log("glDiscardFramebufferEXT: %s", fn ? "AVAILABLE (enabled)" : "not supported");
               }
           }
 
           static void discard_default_fbo_depth_stencil() {
               auto fn = g_discardFramebufferEXT.load(std::memory_order_acquire);
               if (!fn) return;
-              // GL_DEPTH_EXT = 0x1801, GL_STENCIL_EXT = 0x1802 for default FBO 0
               static constexpr GLenum kAttachments[2] = {0x1801, 0x1802};
               if (!tls_gl.valid || tls_gl.fbo == 0 || tls_gl.fbo == 0xFFFFFFFFu) {
                   fn(GL_FRAMEBUFFER, 2, kAttachments);
@@ -467,14 +574,19 @@ jobs:
               if (elapsed >= 5000000000ULL) {
                   double secs = static_cast<double>(elapsed) * 1e-9;
                   double fps = static_cast<double>(tls_gl.frameCount) / secs;
-                  LOGI("FPS=%.1f (worst=%.1fms) | skipped: state=%llu getErr=%llu flush=%llu | orphans=%llu discards=%llu swappyBypass=%llu",
-                       fps, tls_gl.maxFrameMs,
-                       static_cast<unsigned long long>(g_stateSkipped.exchange(0)),
-                       static_cast<unsigned long long>(g_getErrorSkipped.exchange(0)),
-                       static_cast<unsigned long long>(g_flushSkipped.exchange(0)),
-                       static_cast<unsigned long long>(g_orphansDone.exchange(0)),
-                       static_cast<unsigned long long>(g_discardsDone.exchange(0)),
-                       static_cast<unsigned long long>(g_swappyBypassed.exchange(0)));
+                  double avg_ms = (tls_gl.frameCount > 0) ? (secs * 1000.0 / tls_gl.frameCount) : 0.0;
+                  uint64_t draws = g_drawCalls.exchange(0);
+                  double draws_per_frame = (tls_gl.frameCount > 0)
+                      ? static_cast<double>(draws) / tls_gl.frameCount : 0.0;
+
+                  mod_log("FPS=%.1f avg=%.1fms worst=%.1fms draws/f=%.0f | skipped: state=%llu getErr=%llu flush=%llu | orphans=%llu discards=%llu swappyBypass=%llu",
+                          fps, avg_ms, tls_gl.maxFrameMs, draws_per_frame,
+                          static_cast<unsigned long long>(g_stateSkipped.exchange(0)),
+                          static_cast<unsigned long long>(g_getErrorSkipped.exchange(0)),
+                          static_cast<unsigned long long>(g_flushSkipped.exchange(0)),
+                          static_cast<unsigned long long>(g_orphansDone.exchange(0)),
+                          static_cast<unsigned long long>(g_discardsDone.exchange(0)),
+                          static_cast<unsigned long long>(g_swappyBypassed.exchange(0)));
                   tls_gl.frameCount = 0;
                   tls_gl.maxFrameMs = 0.0;
                   tls_gl.lastReportNs = t;
@@ -482,14 +594,12 @@ jobs:
           }
 
           // ---- Hook Implementations ----
-
-          // 1. Swappy & EGL Swap Interval: Prevent automatic 30 FPS downgrade and fence blocking stalls
           static bool hook_SwappyGL_init(void* env, void* jactivity) {
               bool ok = orig_SwappyGL_init ? orig_SwappyGL_init(env, jactivity) : false;
               if (ok) {
                   if (orig_SwappyGL_setAutoSwap) orig_SwappyGL_setAutoSwap(false);
                   if (orig_SwappyGL_setMaxAutoNS) orig_SwappyGL_setMaxAutoNS(16666667ULL);
-                  LOGI("SwappyGL_init intercepted: disabled auto-swap-interval 30 FPS lock");
+                  mod_log("SwappyGL_init intercepted: disabled auto-swap-interval 30 FPS lock");
               }
               return ok;
           }
@@ -503,7 +613,7 @@ jobs:
           }
 
           static bool hook_SwappyGL_swap(EGLDisplay dpy, EGLSurface surf) {
-              probe_discard_ext();
+              probe_gl_info_and_ext();
               discard_default_fbo_depth_stencil();
               record_frame_and_log();
 
@@ -515,12 +625,11 @@ jobs:
           }
 
           static EGLBoolean hook_eglSwapInterval(EGLDisplay dpy, EGLint /*interval*/) {
-              // Force swap interval 0 to avoid VSync 60->30 FPS cliff when frame time is 17-22ms
               return orig_eglSwapInterval ? orig_eglSwapInterval(dpy, 0) : EGL_TRUE;
           }
 
           static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
-              probe_discard_ext();
+              probe_gl_info_and_ext();
               discard_default_fbo_depth_stencil();
               record_frame_and_log();
               return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surf) : EGL_FALSE;
@@ -542,7 +651,6 @@ jobs:
               return orig_eglDestroyContext ? orig_eglDestroyContext(dpy, ctx) : EGL_FALSE;
           }
 
-          // 2. Eliminate glGetError() driver-sync stalls after startup & mid-frame glFlush() tile splits
           static GLenum hook_glGetError() {
               if (g_startupErrorsPassed.load(std::memory_order_relaxed) < 512) {
                   g_startupErrorsPassed.fetch_add(1, std::memory_order_relaxed);
@@ -556,7 +664,16 @@ jobs:
               g_flushSkipped.fetch_add(1, std::memory_order_relaxed);
           }
 
-          // 3. GLES2 Dynamic Buffer Orphaning (eliminates implicit CPU-GPU stalls on full overwrites)
+          static void hook_glDrawElements(GLenum mode, GLsizei count, GLenum type, const void* indices) {
+              g_drawCalls.fetch_add(1, std::memory_order_relaxed);
+              if (orig_glDrawElements) orig_glDrawElements(mode, count, type, indices);
+          }
+
+          static void hook_glDrawArrays(GLenum mode, GLint first, GLsizei count) {
+              g_drawCalls.fetch_add(1, std::memory_order_relaxed);
+              if (orig_glDrawArrays) orig_glDrawArrays(mode, first, count);
+          }
+
           static void hook_glBufferData(GLenum target, GLsizeiptr size, const void* data, GLenum usage) {
               if (orig_glBufferData) orig_glBufferData(target, size, data, usage);
               if (!tls_gl.valid) return;
@@ -578,7 +695,6 @@ jobs:
                   if (id != 0 && id != 0xFFFFFFFFu) {
                       const BufferInfo& slot = tls_gl.bufTable[id & (kBufTableSz - 1)];
                       if (slot.id == id && slot.size == size && slot.usage != GL_STATIC_DRAW) {
-                          // Orphan previous buffer backing storage before uploading fresh frame data
                           orig_glBufferData(target, size, nullptr, slot.usage);
                           g_orphansDone.fetch_add(1, std::memory_order_relaxed);
                       }
@@ -587,7 +703,6 @@ jobs:
               orig_glBufferSubData(target, offset, size, data);
           }
 
-          // 4. Thread-local GLES2 Shadow State Deduplication (zero visual change)
           static void hook_glUseProgram(GLuint program) {
               if (tls_gl.valid && tls_gl.program == program) {
                   g_stateSkipped.fetch_add(1, std::memory_order_relaxed);
@@ -820,54 +935,63 @@ jobs:
               if (orig_glScissor) orig_glScissor(x, y, w, h);
           }
 
-          // ---- Hook Table (all verified in libminecraftpe.so 1.26.62.01_RC0 .got.plt) ----
           static levi_hook::GotHookEntry g_hooks[] = {
-              {"eglSwapBuffers",                 reinterpret_cast<void*>(hook_eglSwapBuffers),                 reinterpret_cast<void**>(&orig_eglSwapBuffers),          false},
-              {"eglSwapInterval",                reinterpret_cast<void*>(hook_eglSwapInterval),                reinterpret_cast<void**>(&orig_eglSwapInterval),         false},
-              {"eglMakeCurrent",                 reinterpret_cast<void*>(hook_eglMakeCurrent),                 reinterpret_cast<void**>(&orig_eglMakeCurrent),          false},
-              {"eglDestroyContext",              reinterpret_cast<void*>(hook_eglDestroyContext),              reinterpret_cast<void**>(&orig_eglDestroyContext),       false},
-              {"SwappyGL_init",                  reinterpret_cast<void*>(hook_SwappyGL_init),                  reinterpret_cast<void**>(&orig_SwappyGL_init),           false},
-              {"SwappyGL_swap",                  reinterpret_cast<void*>(hook_SwappyGL_swap),                  reinterpret_cast<void**>(&orig_SwappyGL_swap),           false},
-              {"SwappyGL_setAutoSwapInterval",   reinterpret_cast<void*>(hook_SwappyGL_setAutoSwapInterval),   reinterpret_cast<void**>(&orig_SwappyGL_setAutoSwap),    false},
-              {"SwappyGL_setMaxAutoSwapIntervalNS", reinterpret_cast<void*>(hook_SwappyGL_setMaxAutoSwapIntervalNS), reinterpret_cast<void**>(&orig_SwappyGL_setMaxAutoNS), false},
-              {"glGetError",                     reinterpret_cast<void*>(hook_glGetError),                     reinterpret_cast<void**>(&orig_glGetError),              false},
-              {"glFlush",                        reinterpret_cast<void*>(hook_glFlush),                        reinterpret_cast<void**>(&orig_glFlush),                 false},
-              {"glBufferData",                   reinterpret_cast<void*>(hook_glBufferData),                   reinterpret_cast<void**>(&orig_glBufferData),            false},
-              {"glBufferSubData",                reinterpret_cast<void*>(hook_glBufferSubData),                reinterpret_cast<void**>(&orig_glBufferSubData),         false},
-              {"glUseProgram",                   reinterpret_cast<void*>(hook_glUseProgram),                   reinterpret_cast<void**>(&orig_glUseProgram),            false},
-              {"glDeleteProgram",                reinterpret_cast<void*>(hook_glDeleteProgram),                reinterpret_cast<void**>(&orig_glDeleteProgram),         false},
-              {"glActiveTexture",                reinterpret_cast<void*>(hook_glActiveTexture),                reinterpret_cast<void**>(&orig_glActiveTexture),         false},
-              {"glBindTexture",                  reinterpret_cast<void*>(hook_glBindTexture),                  reinterpret_cast<void**>(&orig_glBindTexture),           false},
-              {"glDeleteTextures",               reinterpret_cast<void*>(hook_glDeleteTextures),               reinterpret_cast<void**>(&orig_glDeleteTextures),        false},
-              {"glBindBuffer",                   reinterpret_cast<void*>(hook_glBindBuffer),                   reinterpret_cast<void**>(&orig_glBindBuffer),            false},
-              {"glDeleteBuffers",                reinterpret_cast<void*>(hook_glDeleteBuffers),                reinterpret_cast<void**>(&orig_glDeleteBuffers),         false},
-              {"glBindFramebuffer",              reinterpret_cast<void*>(hook_glBindFramebuffer),              reinterpret_cast<void**>(&orig_glBindFramebuffer),       false},
-              {"glDeleteFramebuffers",           reinterpret_cast<void*>(hook_glDeleteFramebuffers),           reinterpret_cast<void**>(&orig_glDeleteFramebuffers),    false},
-              {"glEnable",                       reinterpret_cast<void*>(hook_glEnable),                       reinterpret_cast<void**>(&orig_glEnable),                false},
-              {"glDisable",                      reinterpret_cast<void*>(hook_glDisable),                      reinterpret_cast<void**>(&orig_glDisable),               false},
-              {"glDepthMask",                    reinterpret_cast<void*>(hook_glDepthMask),                    reinterpret_cast<void**>(&orig_glDepthMask),             false},
-              {"glDepthFunc",                    reinterpret_cast<void*>(hook_glDepthFunc),                    reinterpret_cast<void**>(&orig_glDepthFunc),             false},
-              {"glColorMask",                    reinterpret_cast<void*>(hook_glColorMask),                    reinterpret_cast<void**>(&orig_glColorMask),             false},
-              {"glCullFace",                     reinterpret_cast<void*>(hook_glCullFace),                     reinterpret_cast<void**>(&orig_glCullFace),              false},
-              {"glFrontFace",                    reinterpret_cast<void*>(hook_glFrontFace),                    reinterpret_cast<void**>(&orig_glFrontFace),             false},
-              {"glBlendFuncSeparate",            reinterpret_cast<void*>(hook_glBlendFuncSeparate),            reinterpret_cast<void**>(&orig_glBlendFuncSeparate),     false},
-              {"glBlendEquationSeparate",        reinterpret_cast<void*>(hook_glBlendEquationSeparate),        reinterpret_cast<void**>(&orig_glBlendEquationSeparate), false},
-              {"glViewport",                     reinterpret_cast<void*>(hook_glViewport),                     reinterpret_cast<void**>(&orig_glViewport),              false},
-              {"glScissor",                      reinterpret_cast<void*>(hook_glScissor),                      reinterpret_cast<void**>(&orig_glScissor),               false},
+              {"eglSwapBuffers",                    reinterpret_cast<void*>(hook_eglSwapBuffers),                    reinterpret_cast<void**>(&orig_eglSwapBuffers),          false},
+              {"eglSwapInterval",                   reinterpret_cast<void*>(hook_eglSwapInterval),                   reinterpret_cast<void**>(&orig_eglSwapInterval),         false},
+              {"eglMakeCurrent",                    reinterpret_cast<void*>(hook_eglMakeCurrent),                    reinterpret_cast<void**>(&orig_eglMakeCurrent),          false},
+              {"eglDestroyContext",                 reinterpret_cast<void*>(hook_eglDestroyContext),                 reinterpret_cast<void**>(&orig_eglDestroyContext),       false},
+              {"SwappyGL_init",                     reinterpret_cast<void*>(hook_SwappyGL_init),                     reinterpret_cast<void**>(&orig_SwappyGL_init),           false},
+              {"SwappyGL_swap",                     reinterpret_cast<void*>(hook_SwappyGL_swap),                     reinterpret_cast<void**>(&orig_SwappyGL_swap),           false},
+              {"SwappyGL_setAutoSwapInterval",      reinterpret_cast<void*>(hook_SwappyGL_setAutoSwapInterval),      reinterpret_cast<void**>(&orig_SwappyGL_setAutoSwap),    false},
+              {"SwappyGL_setMaxAutoSwapIntervalNS", reinterpret_cast<void*>(hook_SwappyGL_setMaxAutoSwapIntervalNS), reinterpret_cast<void**>(&orig_SwappyGL_setMaxAutoNS),   false},
+              {"glGetError",                        reinterpret_cast<void*>(hook_glGetError),                        reinterpret_cast<void**>(&orig_glGetError),              false},
+              {"glFlush",                           reinterpret_cast<void*>(hook_glFlush),                           reinterpret_cast<void**>(&orig_glFlush),                 false},
+              {"glDrawElements",                    reinterpret_cast<void*>(hook_glDrawElements),                    reinterpret_cast<void**>(&orig_glDrawElements),          false},
+              {"glDrawArrays",                      reinterpret_cast<void*>(hook_glDrawArrays),                      reinterpret_cast<void**>(&orig_glDrawArrays),            false},
+              {"glBufferData",                      reinterpret_cast<void*>(hook_glBufferData),                      reinterpret_cast<void**>(&orig_glBufferData),            false},
+              {"glBufferSubData",                   reinterpret_cast<void*>(hook_glBufferSubData),                   reinterpret_cast<void**>(&orig_glBufferSubData),         false},
+              {"glUseProgram",                      reinterpret_cast<void*>(hook_glUseProgram),                      reinterpret_cast<void**>(&orig_glUseProgram),            false},
+              {"glDeleteProgram",                   reinterpret_cast<void*>(hook_glDeleteProgram),                   reinterpret_cast<void**>(&orig_glDeleteProgram),         false},
+              {"glActiveTexture",                   reinterpret_cast<void*>(hook_glActiveTexture),                   reinterpret_cast<void**>(&orig_glActiveTexture),         false},
+              {"glBindTexture",                     reinterpret_cast<void*>(hook_glBindTexture),                     reinterpret_cast<void**>(&orig_glBindTexture),           false},
+              {"glDeleteTextures",                  reinterpret_cast<void*>(hook_glDeleteTextures),                  reinterpret_cast<void**>(&orig_glDeleteTextures),        false},
+              {"glBindBuffer",                      reinterpret_cast<void*>(hook_glBindBuffer),                      reinterpret_cast<void**>(&orig_glBindBuffer),            false},
+              {"glDeleteBuffers",                   reinterpret_cast<void*>(hook_glDeleteBuffers),                   reinterpret_cast<void**>(&orig_glDeleteBuffers),         false},
+              {"glBindFramebuffer",                 reinterpret_cast<void*>(hook_glBindFramebuffer),                 reinterpret_cast<void**>(&orig_glBindFramebuffer),       false},
+              {"glDeleteFramebuffers",              reinterpret_cast<void*>(hook_glDeleteFramebuffers),              reinterpret_cast<void**>(&orig_glDeleteFramebuffers),    false},
+              {"glEnable",                          reinterpret_cast<void*>(hook_glEnable),                          reinterpret_cast<void**>(&orig_glEnable),                false},
+              {"glDisable",                         reinterpret_cast<void*>(hook_glDisable),                         reinterpret_cast<void**>(&orig_glDisable),               false},
+              {"glDepthMask",                       reinterpret_cast<void*>(hook_glDepthMask),                       reinterpret_cast<void**>(&orig_glDepthMask),             false},
+              {"glDepthFunc",                       reinterpret_cast<void*>(hook_glDepthFunc),                       reinterpret_cast<void**>(&orig_glDepthFunc),             false},
+              {"glColorMask",                       reinterpret_cast<void*>(hook_glColorMask),                       reinterpret_cast<void**>(&orig_glColorMask),             false},
+              {"glCullFace",                        reinterpret_cast<void*>(hook_glCullFace),                        reinterpret_cast<void**>(&orig_glCullFace),              false},
+              {"glFrontFace",                       reinterpret_cast<void*>(hook_glFrontFace),                       reinterpret_cast<void**>(&orig_glFrontFace),             false},
+              {"glBlendFuncSeparate",               reinterpret_cast<void*>(hook_glBlendFuncSeparate),               reinterpret_cast<void**>(&orig_glBlendFuncSeparate),     false},
+              {"glBlendEquationSeparate",           reinterpret_cast<void*>(hook_glBlendEquationSeparate),           reinterpret_cast<void**>(&orig_glBlendEquationSeparate), false},
+              {"glViewport",                        reinterpret_cast<void*>(hook_glViewport),                        reinterpret_cast<void**>(&orig_glViewport),              false},
+              {"glScissor",                         reinterpret_cast<void*>(hook_glScissor),                         reinterpret_cast<void**>(&orig_glScissor),               false},
           };
+
+          static void log_hook_summary(size_t installed, size_t total) {
+              mod_log("Installed %zu/%zu GOT/PLT hooks in libminecraftpe.so", installed, total);
+              for (size_t i = 0; i < total; ++i) {
+                  if (!g_hooks[i].installed) {
+                      mod_log("  MISSED hook: %s", g_hooks[i].symbol_name);
+                  }
+              }
+          }
 
           static void* watcher_thread(void*) {
               constexpr size_t kTotal = sizeof(g_hooks) / sizeof(g_hooks[0]);
               for (int attempt = 0; attempt < 150; ++attempt) {
                   size_t installed = levi_hook::install_got_hooks("libminecraftpe.so", g_hooks, kTotal);
                   if (installed > 0) {
-                      LOGI("Installed %zu/%zu GOT/PLT hooks in libminecraftpe.so (attempt %d)",
-                           installed, kTotal, attempt + 1);
+                      log_hook_summary(installed, kTotal);
                       return nullptr;
                   }
-                  usleep(100000); // 100ms poll until libminecraftpe.so is mapped
+                  usleep(100000);
               }
-              LOGW("Timed out waiting for libminecraftpe.so to load");
+              mod_log("Timed out waiting for libminecraftpe.so to load");
               return nullptr;
           }
 
@@ -875,12 +999,13 @@ jobs:
 
           static void start_mod_once() {
               if (g_started.test_and_set(std::memory_order_acq_rel)) return;
-              LOGI("LeviFPSBoost ARMv7 initializing...");
-              // Try immediate install (if libminecraftpe.so is already loaded)
+              char pkg[256];
+              get_package_name(pkg, sizeof(pkg));
+              mod_log("=== LeviFPSBoost ARMv7 started (pkg=%s) ===", pkg);
               constexpr size_t kTotal = sizeof(g_hooks) / sizeof(g_hooks[0]);
               size_t installed = levi_hook::install_got_hooks("libminecraftpe.so", g_hooks, kTotal);
               if (installed > 0) {
-                  LOGI("Installed %zu/%zu GOT/PLT hooks immediately", installed, kTotal);
+                  log_hook_summary(installed, kTotal);
                   return;
               }
               pthread_t tid;
