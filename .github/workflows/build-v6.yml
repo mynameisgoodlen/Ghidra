@@ -1,0 +1,263 @@
+name: Build LeviFPSBoost v6 (ARMv7 Engine+PowerVR Suite)
+on:
+  push:
+    paths:
+      - '.github/workflows/build-v6.yml'
+  workflow_dispatch:
+jobs:
+  build-armv7:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Extract v2 base and apply v6 Engine+PowerVR patch
+        run: |
+          python3 - << 'PYEOF'
+          import re, pathlib, textwrap
+          wf = pathlib.Path(".github/workflows/build-fps-mod.yml").read_text()
+          blocks = [(f, b) for _, f, b in re.findall(r"cat\s*<<\s*'?([A-Za-z0-9_]+)'?\s*>\s*([^\n]+)\n(.*?)\n[ \t]*\1(?=[ \t]*(?:\n|$))", wf, re.S)]
+          if not blocks:
+              blocks = [(f, b) for f, _, b in re.findall(r"cat\s*>\s*([^\s<]+)\s*<<\s*'?([A-Za-z0-9_]+)'?[ \t]*\n(.*?)\n[ \t]*\2(?=[ \t]*(?:\n|$))", wf, re.S)]
+          assert len(blocks) >= 3, f"Expected >=3 files, got {len(blocks)}"
+          for rel, body in blocks:
+              p = pathlib.Path(rel.strip().strip('"').strip("'"))
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(textwrap.dedent(body) + "\n")
+          src_p = next(pathlib.Path(".").rglob("fps_boost.cpp"))
+          pathlib.Path(".cmake_dir").write_text(str(next(pathlib.Path(".").rglob("CMakeLists.txt")).parent))
+          s = src_p.read_text()
+          s = s.replace("#include <unistd.h>", "#include <unistd.h>\n#include <dirent.h>\n#include <sys/prctl.h>\n#include <strings.h>\n#include <cstdlib>", 1)
+          s = s.replace("#include <atomic>", "#include <atomic>\n#include <utility>", 1)
+          for gname in ("g_stateSkipped", "g_uniformSkipped", "g_attribSkipped", "g_drawCalls", "g_discardsDone", "g_flushSkipped", "g_errSkipped", "g_orphansDone"):
+              s = s.replace(f"{gname}.fetch_add(1, std::memory_order_relaxed)", f"++tls_{gname}")
+              s = s.replace(f"{gname}.exchange(0)", f"std::exchange(tls_{gname}, 0)")
+          tls_decl = (
+              "static thread_local uint64_t tls_g_stateSkipped = 0, tls_g_uniformSkipped = 0, "
+              "tls_g_attribSkipped = 0, tls_g_drawCalls = 0, tls_g_discardsDone = 0, "
+              "tls_g_flushSkipped = 0, tls_g_errSkipped = 0, tls_g_orphansDone = 0;\n"
+              "static thread_local uint64_t tls_texSkipped = 0, tls_fboDiscards = 0, tls_offDraws = 0, tls_frameIdx = 0;\n"
+          )
+          s = s.replace("namespace {\n", "namespace {\n" + tls_decl, 1)
+          v6_mod = r'''
+          // ---- v6: Flipbook/Lightmap Texture Upload Deduplication + PowerVR Offscreen FBO Discard ----
+          using FnGlTexSubImage2D = void(*)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*);
+          using FnGlTexImage2D = void(*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
+          static FnGlTexSubImage2D orig_glTexSubImage2D = nullptr;
+          static FnGlTexImage2D orig_glTexImage2D = nullptr;
+          struct TexHashSlot { GLuint tex; GLint x, y; GLsizei w, h; uint64_t hash; uint64_t lastFrame; };
+          static thread_local TexHashSlot tls_texCache[256] = {};
+          static thread_local uint8_t tls_fboHasRbDepth[256] = {};
+          static thread_local GLuint tls_curFbo = 0;
+
+          static inline uint64_t fast_hash_pixels(const void* data, size_t bytes) {
+              const uint8_t* p = static_cast<const uint8_t*>(data);
+              uint64_t h = 14695981039346656037ULL;
+              size_t step = (bytes > 1024) ? (bytes >> 7) : 1;
+              for (size_t i = 0; i < bytes; i += step) { h ^= p[i]; h *= 1099511628211ULL; }
+              return h ^ bytes;
+          }
+          static inline size_t bpp_estimate(GLenum fmt, GLenum type) {
+              if (type == GL_UNSIGNED_SHORT_5_6_5 || type == GL_UNSIGNED_SHORT_4_4_4_4 || type == GL_UNSIGNED_SHORT_5_5_5_1) return 2;
+              if (fmt == GL_RGBA) return 4;
+              if (fmt == GL_RGB) return 3;
+              if (fmt == GL_LUMINANCE_ALPHA) return 2;
+              return 1;
+          }
+          static void hook_glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, const void* pixels) {
+              if (!orig_glTexSubImage2D) return;
+              if (target == GL_TEXTURE_2D && level == 0 && pixels && w > 0 && h > 0 && w <= 64 && h <= 64) {
+                  int u = (tls_gl.activeTexUnit >= 0 && tls_gl.activeTexUnit < kMaxTexUnits) ? tls_gl.activeTexUnit : 0;
+                  GLuint tex = tls_gl.tex2D[u];
+                  if (tex != 0) {
+                      uint32_t idx = (tex * 31u + static_cast<uint32_t>(x) * 7u + static_cast<uint32_t>(y) * 13u) & 255u;
+                      TexHashSlot& sl = tls_texCache[idx];
+                      if ((x > 0 || y > 0) && sl.tex == tex && sl.x == x && sl.y == y && sl.w == w && sl.h == h && (tls_frameIdx - sl.lastFrame) < 2) {
+                          ++tls_texSkipped;
+                          return;
+                      }
+                      size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * bpp_estimate(fmt, type);
+                      uint64_t hv = fast_hash_pixels(pixels, bytes);
+                      if (sl.tex == tex && sl.x == x && sl.y == y && sl.w == w && sl.h == h && sl.hash == hv) {
+                          ++tls_texSkipped;
+                          return;
+                      }
+                      sl = {tex, x, y, w, h, hv, tls_frameIdx};
+                  }
+              }
+              orig_glTexSubImage2D(target, level, x, y, w, h, fmt, type, pixels);
+          }
+          static void hook_glTexImage2D(GLenum target, GLint level, GLint internalformat, GLsizei w, GLsizei h, GLint border, GLenum fmt, GLenum type, const void* pixels) {
+              if (!orig_glTexImage2D) return;
+              if (target == GL_TEXTURE_2D && level == 0 && pixels && w > 0 && h > 0 && w <= 64 && h <= 64) {
+                  int u = (tls_gl.activeTexUnit >= 0 && tls_gl.activeTexUnit < kMaxTexUnits) ? tls_gl.activeTexUnit : 0;
+                  GLuint tex = tls_gl.tex2D[u];
+                  if (tex != 0) {
+                      uint32_t idx = (tex * 31u) & 255u;
+                      TexHashSlot& sl = tls_texCache[idx];
+                      size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * bpp_estimate(fmt, type);
+                      uint64_t hv = fast_hash_pixels(pixels, bytes);
+                      if (sl.tex == tex && sl.x == -1 && sl.w == w && sl.h == h && sl.hash == hv) {
+                          ++tls_texSkipped;
+                          return;
+                      }
+                      sl = {tex, -1, -1, w, h, hv, tls_frameIdx};
+                  }
+              }
+              orig_glTexImage2D(target, level, internalformat, w, h, border, fmt, type, pixels);
+          }
+
+          // ---- v6: Surgical Big/LITTLE CPU Scheduler ----
+          static cpu_set_t g_bigSet, g_littleSet;
+          static bool g_hasHetero = false;
+          static uint32_t g_bigMask = 0, g_littleMask = 0;
+          static std::atomic<int> g_pinBig{0}, g_pinLittle{0}, g_pinLogs{0};
+          static std::atomic<bool> g_topoInit{false};
+          static void init_cpu_topology() {
+              if (g_topoInit.exchange(true, std::memory_order_acq_rel)) return;
+              CPU_ZERO(&g_bigSet); CPU_ZERO(&g_littleSet);
+              long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+              if (ncpu < 2) ncpu = 2; if (ncpu > 16) ncpu = 16;
+              long freqs[16] = {0}, maxF = 0, minF = 1L << 30;
+              for (long i = 0; i < ncpu; ++i) {
+                  char path[128];
+                  std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%ld/cpufreq/cpuinfo_max_freq", i);
+                  FILE* f = std::fopen(path, "r");
+                  if (!f) { std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%ld/cpufreq/scaling_max_freq", i); f = std::fopen(path, "r"); }
+                  if (f) { if (std::fscanf(f, "%ld", &freqs[i]) != 1) freqs[i] = 0; std::fclose(f); }
+                  if (freqs[i] > 0) { if (freqs[i] > maxF) maxF = freqs[i]; if (freqs[i] < minF) minF = freqs[i]; }
+              }
+              if (maxF > minF && maxF > 0) {
+                  g_hasHetero = true;
+                  for (long i = 0; i < ncpu; ++i) {
+                      if (freqs[i] >= maxF - 50000) { CPU_SET(i, &g_bigSet); g_bigMask |= (1u << i); }
+                      else { CPU_SET(i, &g_littleSet); g_littleMask |= (1u << i); }
+                  }
+              } else { for (long i = 0; i < ncpu; ++i) { CPU_SET(i, &g_bigSet); g_bigMask |= (1u << i); } }
+              mod_log("CPU topology: ncpu=%ld hetero=%d bigMask=0x%x (%ldMHz) litMask=0x%x (%ldMHz)", ncpu, g_hasHetero ? 1 : 0, g_bigMask, maxF / 1000, g_littleMask, (minF < (1L << 29) ? minF / 1000 : 0));
+          }
+          static bool ci_contains(const char* hay, const char* needle) {
+              if (!hay || !needle || !*needle) return false;
+              size_t nlen = std::strlen(needle);
+              for (const char* p = hay; *p; ++p) if (strncasecmp(p, needle, nlen) == 0) return true;
+              return false;
+          }
+          static void classify_and_pin_tid(pid_t tid, const char* name) {
+              init_cpu_topology(); if (!name || !*name) return;
+              static const char* kLit[] = {"leveldb", "compaction", "gameface", "v8", "defaultworker", "audio", "fmod", "sound", "nethernet", "network", "raknet", "webrtc", "playfab", "xal", "okhttp", "http", "telemetry", "swappy", "choreographer", "analytics", "crash", "binder", "jit", "heap", nullptr};
+              static const char* kBig[] = {"minecraft main", "bgfx", "rendering pool", "gpu thread", "renderthread", nullptr};
+              for (int i = 0; kLit[i]; ++i) {
+                  if (ci_contains(name, kLit[i])) {
+                      if (g_hasHetero) {
+                          sched_setaffinity(tid, sizeof(cpu_set_t), &g_littleSet);
+                          setpriority(PRIO_PROCESS, tid, 6);
+                          g_pinLittle.fetch_add(1, std::memory_order_relaxed);
+                          if (g_pinLogs.fetch_add(1, std::memory_order_relaxed) < 30) mod_log("[PIN] LIT tid=%d '%s'", (int)tid, name);
+                      }
+                      return;
+                  }
+              }
+              for (int i = 0; kBig[i]; ++i) {
+                  if (ci_contains(name, kBig[i])) {
+                      sched_setaffinity(tid, sizeof(cpu_set_t), &g_bigSet);
+                      if (setpriority(PRIO_PROCESS, tid, -10) != 0) setpriority(PRIO_PROCESS, tid, -6);
+                      g_pinBig.fetch_add(1, std::memory_order_relaxed);
+                      if (g_pinLogs.fetch_add(1, std::memory_order_relaxed) < 30) mod_log("[PIN] BIG tid=%d '%s'", (int)tid, name);
+                      return;
+                  }
+              }
+          }
+          static void scan_and_pin_all_threads() {
+              init_cpu_topology();
+              DIR* d = opendir("/proc/self/task"); if (!d) return;
+              struct dirent* ent;
+              while ((ent = readdir(d)) != nullptr) {
+                  if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+                  pid_t tid = static_cast<pid_t>(std::atoi(ent->d_name));
+                  char path[96], comm[64] = {0};
+                  std::snprintf(path, sizeof(path), "/proc/self/task/%d/comm", (int)tid);
+                  FILE* f = std::fopen(path, "r"); if (!f) continue;
+                  if (std::fgets(comm, sizeof(comm), f)) {
+                      size_t l = std::strlen(comm);
+                      while (l > 0 && (comm[l - 1] == '\n' || comm[l - 1] == '\r')) comm[--l] = '\0';
+                      classify_and_pin_tid(tid, comm);
+                  }
+                  std::fclose(f);
+              }
+              closedir(d);
+          }
+          static void* delayed_pin_thread(void*) { scan_and_pin_all_threads(); sleep(4); scan_and_pin_all_threads(); return nullptr; }
+          using FnPthreadSetName = int(*)(pthread_t, const char*);
+          using FnPrctl = int(*)(int, unsigned long, unsigned long, unsigned long, unsigned long);
+          using FnSwappySetAff = void(*)(int);
+          using FnSwappyStatsCap = void(*)(void*, void*);
+          using FnSwappyCpuTrace = void(*)(void*);
+          static FnPthreadSetName orig_pthread_setname_np = nullptr;
+          static FnPrctl orig_prctl = nullptr;
+          static FnSwappySetAff orig_swappy_setAffinity = nullptr;
+          static FnSwappyStatsCap orig_swappy_statsCap = nullptr;
+          static FnSwappyCpuTrace orig_swappy_cpuTrace = nullptr;
+          static int hook_pthread_setname_np(pthread_t t, const char* name) {
+              int r = orig_pthread_setname_np ? orig_pthread_setname_np(t, name) : 0;
+              if (name && pthread_equal(t, pthread_self())) classify_and_pin_tid(0, name);
+              return r;
+          }
+          static int hook_prctl(int opt, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5) {
+              int r = orig_prctl ? orig_prctl(opt, a2, a3, a4, a5) : 0;
+              if (opt == PR_SET_NAME && a2) classify_and_pin_tid(0, reinterpret_cast<const char*>(a2));
+              return r;
+          }
+          static void hook_swappy_setAffinity(int) {}
+          static void hook_swappy_statsCap(void*, void*) {}
+          static void hook_swappy_cpuTrace(void*) {}
+          static void boost_render_thread_once() {
+              if (tls_gl.renderThreadBoosted) return;
+              tls_gl.renderThreadBoosted = true;
+              init_cpu_topology();
+              if (setpriority(PRIO_PROCESS, 0, -10) != 0) { if (setpriority(PRIO_PROCESS, 0, -8) != 0) setpriority(PRIO_PROCESS, 0, -4); }
+              sched_setaffinity(0, sizeof(cpu_set_t), &g_bigSet);
+              g_pinBig.fetch_add(1, std::memory_order_relaxed);
+              mod_log("[PIN] Render thread locked to bigMask=0x%x", g_bigMask);
+          }'''
+          s, n1 = re.subn(r'static void boost_render_thread_once\(\) \{.*?\n\}', lambda m: v6_mod, s, count=1, flags=re.S)
+          assert n1 == 1, "Failed to patch boost_render_thread_once"
+          s = s.replace("LeviFPSBoost v2", "LeviFPSBoost v6 (Flipbook+OffFBO+CPU)")
+          s = s.replace(
+              "if (orig_glFramebufferRenderbuf) orig_glFramebufferRenderbuf(target, attachment, rbTarget, rb);",
+              "if (tls_curFbo > 0 && tls_curFbo < 256 && (attachment == GL_DEPTH_ATTACHMENT || attachment == GL_STENCIL_ATTACHMENT)) tls_fboHasRbDepth[tls_curFbo] = 1;\n    if (orig_glFramebufferRenderbuf) orig_glFramebufferRenderbuf(target, attachment, rbTarget, rb);"
+          )
+          s = s.replace(
+              "if (orig_glBindFramebuffer) orig_glBindFramebuffer(target, framebuffer);",
+              "if (target == GL_FRAMEBUFFER && tls_curFbo > 0 && tls_curFbo != framebuffer && tls_curFbo < 256 && tls_fboHasRbDepth[tls_curFbo]) { discard_fbo_depth_stencil(tls_curFbo); ++tls_fboDiscards; }\n    if (target == GL_FRAMEBUFFER) tls_curFbo = framebuffer;\n    if (orig_glBindFramebuffer) orig_glBindFramebuffer(target, framebuffer);"
+          )
+          s = s.replace("++tls_g_drawCalls;", "++tls_g_drawCalls; if (tls_curFbo != 0) ++tls_offDraws;")
+          s = s.replace("tls_gl.frameCount++;", "tls_gl.frameCount++; ++tls_frameIdx;")
+          s = s.replace("tls_gl.frameCount = 0;", 'mod_log("  [v6] tex_skip=%llu fbo_disc=%llu off_draws=%llu", static_cast<unsigned long long>(std::exchange(tls_texSkipped, 0)), static_cast<unsigned long long>(std::exchange(tls_fboDiscards, 0)), static_cast<unsigned long long>(std::exchange(tls_offDraws, 0)));\n        tls_gl.frameCount = 0;')
+          extra = (
+              '    {"glTexSubImage2D", reinterpret_cast<void*>(hook_glTexSubImage2D), reinterpret_cast<void**>(&orig_glTexSubImage2D), false},\n'
+              '    {"glTexImage2D", reinterpret_cast<void*>(hook_glTexImage2D), reinterpret_cast<void**>(&orig_glTexImage2D), false},\n'
+              '    {"pthread_setname_np", reinterpret_cast<void*>(hook_pthread_setname_np), reinterpret_cast<void**>(&orig_pthread_setname_np), false},\n'
+              '    {"prctl", reinterpret_cast<void*>(hook_prctl), reinterpret_cast<void**>(&orig_prctl), false},\n'
+              '    {"_ZN6swappy11setAffinityEi", reinterpret_cast<void*>(hook_swappy_setAffinity), reinterpret_cast<void**>(&orig_swappy_setAffinity), false},\n'
+              '    {"_ZN6swappy17FrameStatisticsGL7captureEPvS1_", reinterpret_cast<void*>(hook_swappy_statsCap), reinterpret_cast<void**>(&orig_swappy_statsCap), false},\n'
+              '    {"_ZN6swappy9CPUTracer10startTraceEv", reinterpret_cast<void*>(hook_swappy_cpuTrace), reinterpret_cast<void**>(&orig_swappy_cpuTrace), false},\n'
+          )
+          s, n2 = re.subn(r'(static levi_hook::GotHookEntry g_hooks\[\] = \{\n)', lambda m: m.group(1) + extra, s, count=1)
+          assert n2 == 1, "Failed to patch g_hooks"
+          s = s.replace("log_hook_summary(installed, kTotal);", "log_hook_summary(installed, kTotal);\n            pthread_t pt; if (pthread_create(&pt, nullptr, delayed_pin_thread, nullptr) == 0) pthread_detach(pt);")
+          src_p.write_text(s)
+          print("Patched v6 OK, lines:", len(s.splitlines()))
+          PYEOF
+      - name: Build libLeviFPSBoost.so (armeabi-v7a)
+        run: |
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)}"
+          CMAKE_DIR="$(cat .cmake_dir)"
+          cmake -S "$CMAKE_DIR" -B build -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-21 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/libLeviFPSBoost.so
+          mkdir -p dist && cp build/libLeviFPSBoost.so dist/
+          file dist/libLeviFPSBoost.so && ls -lh dist/libLeviFPSBoost.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeviFPSBoost-v6-armeabi-v7a
+          path: dist/libLeviFPSBoost.so
