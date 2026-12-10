@@ -1,0 +1,270 @@
+=== DIFF Glass(0x0d9973fc) vs MangroveLeaves(0x0d991c70) vs SeasonsLeaves(0x0d9a30b8) ===
+slot[  2] +0x008 [DIFF_L] GL=0x0b27dc9d ML=0x0b27dc9d SL=0x0d99cfa4
+   ML: push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; ldrd	ip, r3, [r0, #324]	@ 0x144 ; cmp	ip, r3 ; mov	r2, ip ; beq.n	b27dccc <Java_com_mojan
+slot[  3] +0x00c [DIFF_L] GL=0x0b27dd05 ML=0x0b27dd05 SL=0x00000008
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #44	@ 0x2c ; mov	r9, r0 ; ldr	r0, [pc, #240]	@
+slot[  4] +0x010 [DIFF_L] GL=0x0b27de11 ML=0x0b27de11 SL=0x0276e68a
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; vpush	{d8-d13} ; sub	sp, #72	@ 0x48 ; mov	r8, r0 ; ldr	r0,
+slot[  5] +0x014 [DIFF_L] GL=0x0b232551 ML=0x0b27e089 SL=0x0d9aeb98
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; sub	sp, #40	@ 0x28 ; mov	r5, r1 ; mov	r1, r0 ; ldr	r0, [pc, #
+slot[  6] +0x018 [DIFF_L] GL=0x0b27e125 ML=0x0b27e125 SL=0x00000008
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #52	@ 0x34 ; mov	fp, r0 ; ldr	r0, [pc, #188]	@
+slot[  7] +0x01c [DIFF_L] GL=0x0b27e45d ML=0x0b27e45d SL=0x0276e69e
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #52	@ 0x34 ; mov	fp, r0 ; ldr	r0, [pc, #132]	@
+slot[  8] +0x020 [DIFF_L] GL=0x0b27e4f9 ML=0x0b27e4f9 SL=0x0d9aeb98
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; sub	sp, #72	@ 0x48 ; mov	r9, r0 ; ldr	r0, [pc, #408]	@ (b2
+slot[  9] +0x024 [DIFF_L] GL=0x0b27e6c3 ML=0x0b27e6c3 SL=0x00000008
+   ML: ldr	r3, [r0, #0] ; ldr	r2, [sp, #0] ; ldr	r3, [r3, #40]	@ 0x28 ; bx	r3 ; add.w	r0, r0, #260	@ 0x104 ; bx	lr ; ldr	r3, [r0, #0] ; l
+slot[ 10] +0x028 [DIFF_L] GL=0x0b27e6cb ML=0x0b27e6cb SL=0x0276e6b1
+   ML: add.w	r0, r0, #260	@ 0x104 ; bx	lr ; ldr	r3, [r0, #0] ; ldr	r3, [r3, #40]	@ 0x28 ; bx	r3 ; bmi.n	b27e682 <Java_com_mojang_minecraf
+slot[ 11] +0x02c [DIFF_L] GL=0x0b27e6d1 ML=0x0b27e6d1 SL=0x0d9aeb98
+   ML: ldr	r3, [r0, #0] ; ldr	r3, [r3, #40]	@ 0x28 ; bx	r3 ; bmi.n	b27e682 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendAppli
+slot[ 12] +0x030 [DIFF_L] GL=0x0b27e6d9 ML=0x0b27e6d9 SL=0x00000008
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; vpush	{d8-d15} ; sub	sp, #64	@ 0x40 ; mov	r5, r0 ; ldr	r0,
+slot[ 13] +0x034 [DIFF_L] GL=0x0b280e95 ML=0x0b280e95 SL=0x0276e6bc
+   ML: mov	r0, r3 ; b.w	b39d1e2 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x39ef43a> ; push	{r4, r5, r
+slot[ 14] +0x038 [DIFF_L] GL=0x0b27f0a5 ML=0x0b27f0a5 SL=0x0d9aeb98
+   ML: push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; sub	sp, #16 ; mov	r5, r0 ; ldr	r0, [pc, #100]	@ (b27f114 <Java_com_mojang_minecraftpe_App
+slot[ 15] +0x03c [DIFF_L] GL=0x0b27f28d ML=0x0b27f28d SL=0x00000008
+   ML: bx	lr ; bx	lr ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; mov	r9, r0 ; ldr	r0, [r1, #0] ; mo
+slot[ 16] +0x040 [DIFF_L] GL=0x0b27f28f ML=0x0b27f28f SL=0x0276e6dc
+   ML: bx	lr ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; mov	r9, r0 ; ldr	r0, [r1, #0] ; mov	r6, r1
+slot[ 17] +0x044 [DIFF_L] GL=0x0569d4bf ML=0x0569d4bf SL=0x0d9aeb98
+   ML: movs	r0, #1 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; movs	r0, #1 ; bx	lr ; mov	r0, r1 ; bx	lr ;
+slot[ 18] +0x048 [DIFF_L] GL=0x0b27f19b ML=0x0b22560f SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; ldrd	r2, r3, [r1] ; mov	r4, r0 ; bl	b39a4d4 <
+slot[ 19] +0x04c [DIFF_L] GL=0x0b27f1ef ML=0x0b225613 SL=0x0276e6ef
+   ML: movs	r0, #1 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; ldrd	r2, r3, [r1] ; mov	r4, r0 ; bl	b39a4d4 <Java_com_mojang_minecr
+slot[ 20] +0x050 [DIFF_L] GL=0x0569d4c3 ML=0x0569d4c3 SL=0x0d9aeb98
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; movs	r0, #1 ; bx	lr ; mov	r0, r1 ; bx	lr ; bx	lr ; bx	lr ; bx	lr
+slot[ 21] +0x054 [DIFF_L] GL=0x0569d4c7 ML=0x0569d4c7 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; movs	r0, #1 ; bx	lr ; mov	r0, r1 ; bx	lr ; bx	lr ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr
+slot[ 22] +0x058 [DIFF_L] GL=0x0b280b9b ML=0x0b280b9b SL=0x0276e6fc
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; v
+slot[ 23] +0x05c [DIFF_L] GL=0x0b280b9f ML=0x0b280b9f SL=0x0d9d9f78
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; vldr	s0, [r0, #172]	@ 0
+slot[ 24] +0x060 [DIFF_L] GL=0x0b280ba3 ML=0x0b280ba3 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; vldr	s0, [r0, #172]	@ 0xac ; vcmp.f32	s0, #0.
+slot[ 25] +0x064 [DIFF_L] GL=0x0b280bab ML=0x0b280bab SL=0x0276e710
+   ML: push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; vldr	s0, [r0, #172]	@ 0xac ; vcmp.f32	s0, #0.0 ; vmrs	APSR_nzcv, fpscr ; ble.n	b280bc0 <J
+slot[ 26] +0x068 [DIFF_L] GL=0x0b280be1 ML=0x0b280be1 SL=0x0d69d760
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr 
+slot[ 27] +0x06c [DIFF_L] GL=0x0b280be5 ML=0x0b280be5 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr 
+slot[ 28] +0x070 [DIFF_L] GL=0x0b280be9 ML=0x0b280be9 SL=0x0276e71f
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr 
+slot[ 29] +0x074 [DIFF_L] GL=0x0b280bed ML=0x0b280bed SL=0x0d69d760
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr 
+slot[ 30] +0x078 [DIFF_L] GL=0x0b280bf1 ML=0x0b280bf1 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr
+slot[ 31] +0x07c [DIFF_L] GL=0x0b280bf5 ML=0x0b280bf5 SL=0x0276e731
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; s
+slot[ 32] +0x080 [DIFF_L] GL=0x0b280bf9 ML=0x0b280bf9 SL=0x0d9aeb98
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; sub	sp, #8 ; ldr	r1, [p
+slot[ 33] +0x084 [DIFF_L] GL=0x0b280bfd ML=0x0b280bfd SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; sub	sp, #8 ; ldr	r1, [pc, #140]	@ (b280c98 <J
+slot[ 34] +0x088 [DIFF_L] GL=0x0b280c01 ML=0x0b280c01 SL=0x0276e742
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; sub	sp, #8 ; ldr	r1, [pc, #140]	@ (b280c98 <Java_com_mojang_minecra
+slot[ 35] +0x08c [DIFF_L] GL=0x0b27f375 ML=0x0b27f375 SL=0x0d99cfb0
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; mov	r2, r0 ; ldrh.w	ip, [r2, #183]! ; ldrb	r3, [r2, #2] ; orr.w	ip, ip, r3, lsl #16 ; 
+slot[ 36] +0x090 [DIFF_L] GL=0x0b27f379 ML=0x0b27f379 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; mov	r2, r0 ; ldrh.w	ip, [r2, #183]! ; ldrb	r3, [r2, #2] ; orr.w	ip, ip, r3, lsl #16 ; movw	r3, #65279	@ 0xfe
+slot[ 37] +0x094 [DIFF_L] GL=0x0b27f3a1 ML=0x0b27f3a1 SL=0x0276e758
+   ML: ldrh.w	r0, [r0, #183]	@ 0xb7 ; ubfx	r0, r0, #8, #1 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r1, #0 ; strb	r1, [r
+slot[ 38] +0x098 [DIFF_L] GL=0x0b27f3ab ML=0x0b27f3ab SL=0x0d69d760
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r1, #0 ; strb	r1, [r0, #24] ; strb	r1, [r0, #0] ; bx	lr ; bmi.n	b27f366 <Java_com
+slot[ 39] +0x09c [DIFF_L] GL=0x0569d4cb ML=0x0569d4cb SL=0x00000008
+   ML: movs	r0, #1 ; bx	lr ; movs	r0, #1 ; bx	lr ; mov	r0, r1 ; bx	lr ; bx	lr ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0
+slot[ 40] +0x0a0 [DIFF_L] GL=0x0569d4cf ML=0x0569d4cf SL=0x0276e767
+   ML: movs	r0, #1 ; bx	lr ; mov	r0, r1 ; bx	lr ; bx	lr ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0
+slot[ 41] +0x0a4 [DIFF_L] GL=0x0569d4d3 ML=0x0569d4d3 SL=0x0d6d5548
+   ML: mov	r0, r1 ; bx	lr ; bx	lr ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r
+slot[ 42] +0x0a8 [DIFF_L] GL=0x0569d4d7 ML=0x0569d4d7 SL=0x00000008
+   ML: bx	lr ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	
+slot[ 43] +0x0ac [DIFF_L] GL=0x0b27f3af ML=0x0b27f3af SL=0x0276e78c
+   ML: movs	r0, #0 ; bx	lr ; movs	r1, #0 ; strb	r1, [r0, #24] ; strb	r1, [r0, #0] ; bx	lr ; bmi.n	b27f366 <Java_com_mojang_minecraftpe_Ap
+slot[ 44] +0x0b0 [DIFF_L] GL=0x0b27f3b3 ML=0x0b27f3b3 SL=0x0d9a4404
+   ML: movs	r1, #0 ; strb	r1, [r0, #24] ; strb	r1, [r0, #0] ; bx	lr ; bmi.n	b27f366 <Java_com_mojang_minecraftpe_AppExitInfoHelper_native
+slot[ 45] +0x0b4 [DIFF_L] GL=0x0b2822f1 ML=0x0b2822f1 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; add.w	r4, r0, #464	@ 0x1d0 ; movs	r1, #7 ; mov	r0, r4 ; bl	b39d466 
+slot[ 46] +0x0b8 [DIFF_L] GL=0x0569d4d9 ML=0x0569d4d9 SL=0x0276e779
+   ML: bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, 
+slot[ 47] +0x0bc [DIFF_L] GL=0x0b232535 ML=0x0b280261 SL=0x0d9a3160
+   ML: ldrh.w	r2, [r0, #183]	@ 0xb7 ; lsls	r2, r2, #26 ; itt	pl ; addpl	r0, #216	@ 0xd8 ; bpl.w	a6f48d4 <Java_com_mojang_minecraftpe_AppE
+slot[ 48] +0x0c0 [DIFF_L] GL=0x0b280665 ML=0x0b280665 SL=0x00000008
+   ML: push	{r7, lr} ; mov	r7, sp ; adds	r0, #16 ; bl	b990bcc <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInf
+slot[ 49] +0x0c4 [DIFF_L] GL=0x0b280675 ML=0x0b280675 SL=0x0276e7ba
+   ML: movs	r0, #1 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; ldr	r0, [r1, #0] ; mov	r5, r1 ; mov	r4, r2 ; 
+slot[ 50] +0x0c8 [DIFF_L] GL=0x0b280679 ML=0x0b280679 SL=0x0d99cf0c
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; ldr	r0, [r1, #0] ; mov	r5, r1 ; mov	r4, r2 ; ldr.w	r1, [r0, #168]	@
+slot[ 51] +0x0cc [DIFF_L] GL=0x0b280845 ML=0x0b280845 SL=0x00000008
+   ML: bx	lr ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; ldrh.w	r2, [r0, #183]! ; ldrb	r3, [r0, #2] ; orr.w	r2, r2, r3,
+slot[ 52] +0x0d0 [DIFF_L] GL=0x0569d4db ML=0x0569d4db SL=0x0276e7a8
+   ML: bx	lr ; movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; st
+slot[ 53] +0x0d4 [DIFF_L] GL=0x0569d4dd ML=0x0569d4dd SL=0x0d9a3178
+   ML: movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	fp, 
+slot[ 54] +0x0d8 [DIFF_L] GL=0x0b280847 ML=0x0b280847 SL=0x00000008
+   ML: bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; ldrh.w	r2, [r0, #183]! ; ldrb	r3, [r0, #2] ; orr.w	r2, r2, r3, lsl #16
+slot[ 55] +0x0dc [DIFF_L] GL=0x0b280849 ML=0x0b280849 SL=0x0276e7ed
+   ML: bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; ldrh.w	r2, [r0, #183]! ; ldrb	r3, [r0, #2] ; orr.w	r2, r2, r3, lsl #16 ; movw	
+slot[ 56] +0x0e0 [DIFF_L] GL=0x0569d4e1 ML=0x0569d4e1 SL=0x0d69d760
+   ML: bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	fp, [sp, #-4]! ; mov	r4, r
+slot[ 57] +0x0e4 [DIFF_L] GL=0x0569d4e3 ML=0x0569d4e3 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	fp, [sp, #-4]! ; mov	r4, r3 ; mov	
+slot[ 58] +0x0e8 [DIFF_L] GL=0x0569d4e7 ML=0x0569d4e7 SL=0x0276e7d4
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	fp, [sp, #-4]! ; mov	r4, r3 ; mov	r5, r2 ; mov	r6, r1 ; 
+slot[ 59] +0x0ec [DIFF_L] GL=0x0b28084b ML=0x0b28084b SL=0x0d9a3190
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; ldrh.w	r2, [r0, #183]! ; ldrb	r3, [r0, #2] ; orr.w	r2, r2, r3, lsl #16 ; movw	r3, #655
+slot[ 60] +0x0f0 [DIFF_L] GL=0x0b28084f ML=0x0b28084f SL=0x00000008
+   ML: movs	r0, #1 ; bx	lr ; ldrh.w	r2, [r0, #183]! ; ldrb	r3, [r0, #2] ; orr.w	r2, r2, r3, lsl #16 ; movw	r3, #65535	@ 0xffff ; movt	r3,
+slot[ 61] +0x0f4 [DIFF_L] GL=0x0b280873 ML=0x0b280873 SL=0x0276e819
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; movs	r0, #0 ; bx	lr ; ldrh.w	r2, [r0, #183]! ; ldrb	r3, [r0, #2]
+slot[ 62] +0x0f8 [DIFF_L] GL=0x0b280877 ML=0x0b215589 SL=0x0d6d5548
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #76	@ 0x4c ; mov	r6, r0 ; ldr	r0, [pc, #284]	@
+slot[ 63] +0x0fc [DIFF_L] GL=0x0b28087b ML=0x0b28087b SL=0x00000008
+   ML: movs	r0, #1 ; bx	lr ; movs	r0, #0 ; bx	lr ; ldrh.w	r2, [r0, #183]! ; ldrb	r3, [r0, #2] ; orr.w	r2, r2, r3, lsl #16 ; movw	r3, #655
+slot[ 64] +0x100 [DIFF_L] GL=0x0b28087f ML=0x0b215515 SL=0x0276e842
+   ML: push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; sub	sp, #16 ; mov	r0, r1 ; ldr	r1, [pc, #92]	@ (b21557c <Java_com_mojang_minecraftpe_AppE
+slot[ 65] +0x104 [DIFF_L] GL=0x0b27f301 ML=0x0b27f301 SL=0x0d9d9f60
+   ML: movs	r0, #1 ; bx	lr ; ldr	r1, [r0, #0] ; ldr.w	r1, [r1, #260]	@ 0x104 ; bx	r1 ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; 
+slot[ 66] +0x108 [DIFF_L] GL=0x0b27f305 ML=0x0b27f305 SL=0x00000008
+   ML: ldr	r1, [r0, #0] ; ldr.w	r1, [r1, #260]	@ 0x104 ; bx	r1 ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmd
+slot[ 67] +0x10c [DIFF_L] GL=0x0b280361 ML=0x0b280361 SL=0x0276e82c
+   ML: ldr	r3, [r0, #0] ; ldr.w	r3, [r3, #272]	@ 0x110 ; bx	r3 ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; 
+slot[ 68] +0x110 [DIFF_L] GL=0x0b2802d1 ML=0x0b2802d1 SL=0x0d9a31b4
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; sub	sp, #16 ; mov	r8, r0 ; ldr	r0, [pc, #120]	@ (b280358 <Jav
+slot[ 69] +0x114 [DIFF_L] GL=0x0b2802cd ML=0x0b2802cd SL=0x00000008
+   ML: movs	r0, #1 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; sub	sp, #16 ; mov	r8, r0 ; ldr	r0, [pc,
+slot[ 70] +0x118 [DIFF_L] GL=0x0b280369 ML=0x0b280369 SL=0x0276e861
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; sub	sp, #72	@ 0x48 ; mov	r6, r1 ; ldr	r1, [pc, #136]	@ (b2
+slot[ 71] +0x11c [DIFF_L] GL=0x0b280409 ML=0x0b280409 SL=0x0d9aeb98
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; strb.w	r1, [r0, #180]	@ 0xb4 ; bx	lr ; mov	r2, r0 ; ldrh.w	ip, [r2, #183]! ; ldrb	r3, 
+slot[ 72] +0x120 [DIFF_L] GL=0x0b23254d ML=0x0b225545 SL=0x05150ebd
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; ldrh	r1, [r7, #12] ; bl	b27da38 <Java_c
+slot[ 73] +0x124 [DIFF_L] GL=0x0b27f09d ML=0x0b27f09d SL=0x05150ec3
+   ML: bx	lr ; movs	r0, #0 ; bx	lr ; bmi.n	b27f04e <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38d12a6
+slot[ 74] +0x128 [DIFF_L] GL=0x0b27f09f ML=0x0b27f09f SL=0x05150ec9
+   ML: movs	r0, #0 ; bx	lr ; bmi.n	b27f04e <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38d12a6> ; push
+slot[ 75] +0x12c [DIFF_L] GL=0x0b28047d ML=0x0b28047d SL=0x056a1795
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; sub	sp, #16 ; mov	r5, r1 ; ldr	r1, [pc, #168]	@ (b280534 <
+slot[ 76] +0x130 [DIFF_L] GL=0x0b28060d ML=0x0b28060d SL=0x056a1797
+   ML: movs	r0, #0 ; bx	lr ; ldrh.w	r2, [r0, #183]! ; ldrb	r1, [r1, #0] ; bic.w	r2, r2, #1 ; add	r1, r2 ; strh	r1, [r0, #0] ; bx	lr ; pus
+slot[ 77] +0x134 [DIFF_L] GL=0x0b27e875 ML=0x0b27e875 SL=0x056a1799
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; sub	sp, #8 ; mov	r0, r1 ; mov	r6, r3 ; mov	r8, r2 ; mov	r5, r
+slot[ 78] +0x138 [DIFF_L] GL=0x0b27ef1d ML=0x0b27ef1d SL=0x056a179b
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	fp, [sp, #-4]! ; sub	sp, #176	@ 0xb0 ; mov	r4, r0 ; ldr	r0, [pc, #172]	@ (b27e
+slot[ 79] +0x13c [DIFF_L] GL=0x0b27effd ML=0x0b27effd SL=0x056a179d
+   ML: bx	lr ; bmi.n	b27efaa <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38d1202> ; push	{r4, r5, r6, 
+slot[ 80] +0x140 [DIFF_L] GL=0x0b27f311 ML=0x0b225549 SL=0x056a17ab
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; ldrh	r1, [r7, #12] ; bl	b27da38 <Java_com_mojang_minecraftpe_
+slot[ 81] +0x144 [DIFF_L] GL=0x0b27f369 ML=0x0b27f369 SL=0x056a17ad
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; mov	r2, r0 ; ldrh.w	
+slot[ 82] +0x148 [DIFF_L] GL=0x0b27f36d ML=0x0b27f36d SL=0x056a17af
+   ML: movs	r0, #1 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; mov	r2, r0 ; ldrh.w	ip, [r2, #183]! ; ldrb
+slot[ 83] +0x14c [DIFF_L] GL=0x0b27f3bd ML=0x0b27f3bd SL=0x056a17b1
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #172	@ 0xac ; str	r3, [sp, #4] ; mov	r8, r0 ; 
+slot[ 84] +0x150 [DIFF_L] GL=0x0b27f645 ML=0x0b27f645 SL=0x056a17d5
+   ML: push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; mov	r5, r1 ; ldr	r1, [r0, #0] ; ldr.w	r4, [r1, #340]	@ 0x154 ; mov	r1, r5 ; blx	r4 ; cbz	
+slot[ 85] +0x154 [DIFF_L] GL=0x0b27f671 ML=0x0b27f671 SL=0x056a17d7
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; mov	r8, r1 ; ldr	r1, [pc, #108]	@ (b27f6e8 <Java_com_mojang_m
+slot[ 86] +0x158 [DIFF_L] GL=0x0b27fba5 ML=0x0b27fba5 SL=0x056a17d9
+   ML: bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; ldrd	r0, r6, [r0, #452]	@ 0x1c4 ; cmp	r0, r6 ; beq.n	
+slot[ 87] +0x15c [DIFF_L] GL=0x0b27fc9d ML=0x0b27fc9d SL=0x056a17db
+   ML: movs	r0, #0 ; bx	lr ; strb.w	r1, [r0, #186]	@ 0xba ; bx	lr ; str.w	r1, [r0, #204]	@ 0xcc ; bx	lr ; strb.w	r1, [r0, #208]	@ 0xd0 ; 
+slot[ 88] +0x160 [DIFF_L] GL=0x0b2808a3 ML=0x0b2808a3 SL=0x056a17dd
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #20 ; mov	r5, r1 ; adds	r1, #20 ; mov	r0, r2 ;
+slot[ 89] +0x164 [DIFF_L] GL=0x0b280f79 ML=0x0b280f79 SL=0x056a17eb
+   ML: push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; sub	sp, #64	@ 0x40 ; ldr	r0, [pc, #192]	@ (b281040 <Java_com_mojang_minecraftpe_AppExitIn
+slot[ 90] +0x168 [DIFF_L] GL=0x0b281049 ML=0x0b281049 SL=0x056a17ed
+   ML: movs	r0, #0 ; bx	lr ; ldrd	r0, r1, [r0, #152]	@ 0x98 ; ands	r1, r3 ; ands	r0, r2 ; orrs	r0, r1 ; it	ne ; movne	r0, #1 ; bx	lr ; pu
+slot[ 91] +0x16c [DIFF_L] GL=0x0b280f6d ML=0x0b280f6d SL=0x056a17ef
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; sub	sp, #64	@ 0x40 ; ld
+slot[ 92] +0x170 [DIFF_L] GL=0x0b280f71 ML=0x0b280f71 SL=0x056a17f1
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; sub	sp, #64	@ 0x40 ; ldr	r0, [pc, #192]	@ (b2
+slot[ 93] +0x174 [DIFF_L] GL=0x0b280f75 ML=0x0b280f75 SL=0x056a17f3
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; sub	sp, #64	@ 0x40 ; ldr	r0, [pc, #192]	@ (b281040 <Java_com_mojang
+slot[ 94] +0x178 [DIFF_L] GL=0x0b27d26f ML=0x0b27d26f SL=0x056a1801
+   ML: ldrh.w	r0, [r0, #183]	@ 0xb7 ; ubfx	r0, r0, #2, #1 ; bx	lr ; ldrh.w	r0, [r0, #183]	@ 0xb7 ; ubfx	r0, r0, #3, #1 ; bx	lr ; movs	r0,
+slot[ 95] +0x17c [DIFF_L] GL=0x0b27d283 ML=0x0b27d283 SL=0x056a180f
+   ML: movs	r0, #1 ; bx	lr ; ldrb.w	r0, [r0, #180]	@ 0xb4 ; bx	lr ; adds	r0, #16 ; bx	lr ; movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0 ; bx
+slot[ 96] +0x180 [DIFF_L] GL=0x0b27d291 ML=0x0b27d291 SL=0x056a1811
+   ML: movs	r0, #0 ; bx	lr ; bx	lr ; movs	r0, #0 ; bx	lr ; bmi.n	b27d246 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplica
+slot[ 97] +0x184 [DIFF_L] GL=0x0b27d295 ML=0x0b27d295 SL=0x00000000
+   ML: bx	lr ; movs	r0, #0 ; bx	lr ; bmi.n	b27d246 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38cf49e
+slot[ 98] +0x188 [DIFF_L] GL=0x0b27d297 ML=0x0b27d297 SL=0x0d9a3268
+   ML: movs	r0, #0 ; bx	lr ; bmi.n	b27d246 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38cf49e> ; push
+slot[ 99] +0x18c [DIFF_L] GL=0x0b27fae9 ML=0x0b27fae9 SL=0x0985186b
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #4 ; mov	r9, r1 ; ldrb	r1, [r1, #4] ; mov	fp, 
+slot[100] +0x190 [DIFF_L] GL=0x0b27f371 ML=0x0b2252b7 SL=0x0b260c49
+   ML: push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; mov	r4, r0 ; ldr	r0, [r0, #0] ; ldr.w	ip, [r0, #492]	@ 0x1ec ; mov	r0, r4 ; blx	ip ; ldrb
+slot[101] +0x194 [DIFF_L] GL=0x0b280611 ML=0x0b2255e5 SL=0x0b260c4d
+   ML: push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; mov	r4, r1 ; ldrb	r1, [r1, #1] ; strb.w	r1, [r0, #496]	@ 0x1f0 ; movs	r2, #10 ; cmp	r1, #
+slot[102] +0x198 [DIFF_L] GL=0x0b28105d ML=0x0b28105d SL=0x0b260c75
+   ML: push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; vpush	{d8} ; mov	r0, r1 ; mov	r4, r1 ; bl	b39d1e2 <Java_com_mojang_minecraftpe_AppExitInf
+slot[103] +0x19c [DIFF_L] GL=0x0b2802a9 ML=0x0b2802a9 SL=0x0b260c91
+   ML: push	{r7, lr} ; mov	r7, sp ; mov	r0, r1 ; ldr	r1, [r1, #0] ; ldr	r3, [r1, #8] ; mov	r1, r2 ; blx	r3 ; ldmia.w	sp!, {r7, lr} ; b.w	
+slot[104] +0x1a0 [DIFF_L] GL=0x0b28029f ML=0x0b2252ad SL=0x0b260c93
+   ML: ldrb.w	r0, [r0, #496]	@ 0x1f0 ; eor.w	r0, r0, #1 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; mov	r4, r0 ; ldr	r0, [r0, #0] 
+slot[105] +0x1a4 [DIFF_L] GL=0x0b2802a5 ML=0x0b2802a5 SL=0x0b260c97
+   ML: movs	r0, #1 ; bx	lr ; push	{r7, lr} ; mov	r7, sp ; mov	r0, r1 ; ldr	r1, [r1, #0] ; ldr	r3, [r1, #8] ; mov	r1, r2 ; blx	r3 ; ldmia.
+slot[106] +0x1a8 [DIFF_L] GL=0x0b2802bf ML=0x0b2802bf SL=0x0b260cad
+   ML: ldr.w	r0, [r0, #336]	@ 0x150 ; bx	lr ; mov	r0, r1 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; push	{r4, r5, r6, r7, lr} 
+slot[107] +0x1ac [DIFF_L] GL=0x0b2802c5 ML=0x0b2802c5 SL=0x0b260cc5
+   ML: mov	r0, r1 ; bx	lr ; movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]
+slot[108] +0x1b0 [DIFF_L] GL=0x0b2802c9 ML=0x0b2802c9 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #1 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; sub	sp, #16 ; mov
+slot[109] +0x1b4 [DIFF_L] GL=0x0b27dce5 ML=0x0b27dce5 SL=0x0276e86e
+   ML: bx	lr ; bx	lr ; uxtb	r1, r1 ; cmp	r1, #15 ; it	cs ; movcs	r1, #15 ; strb.w	r1, [r0, #187]	@ 0xbb ; bx	lr ; str.w	r1, [r0, #176]	@ 
+slot[110] +0x1b8 [DIFF_L] GL=0x0b27dce7 ML=0x0b225499 SL=0x0d8b3180
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; sub	sp, #32 ; mov	r4, r0 ; ldr	r0, [pc, #144]	@ (b225538 <
+slot[111] +0x1bc [DIFF_L] GL=0x0569d51d ML=0x0569d51d SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; mov	r4, r0 ; ldr	r0, [pc, #60]	@ (569d564 <Java_com_mojang_minecraf
+slot[112] +0x1c0 [DIFF_L] GL=0x0b281647 ML=0x0b281647 SL=0x0276e951
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; mov	r4, r0 ; movs	r0, #120	@ 0x78 ; bl	a6f39ec <Java_com_mojang_min
+slot[113] +0x1c4 [DIFF_L] GL=0x0b281abd ML=0x0b281abd SL=0x00000000
+   ML: movs	r0, #0 ; bx	lr ; movs	r0, #0 ; bx	lr ; ldr.w	r0, [r0, #392]	@ 0x188 ; cmp	r0, #0 ; it	ne ; movne	r0, #1 ; bx	lr ; push	{r4, r
+slot[114] +0x1c8 [DIFF_L] GL=0x0b281ac1 ML=0x0b281ac1 SL=0x0d9a32a8
+   ML: movs	r0, #0 ; bx	lr ; ldr.w	r0, [r0, #392]	@ 0x188 ; cmp	r0, #0 ; it	ne ; movne	r0, #1 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r
+slot[115] +0x1cc [DIFF_L] GL=0x0b281b23 ML=0x0b281b23 SL=0x05caeb4d
+   ML: bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; sub	sp, #64	@ 0x40 ; mov	r4, r0 ; ldr	r0, [pc, #160]	
+slot[116] +0x1d0 [DIFF_L] GL=0x0b28067d ML=0x0b225283 SL=0x0b260cd1
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	fp, [sp, #-4]! ; mov	r6, r0 ; mov	r4, r2 ; mov	r5, r1 ; mov	r0, r1 ; mov	r1, r
+slot[117] +0x1d4 [DIFF_L] GL=0x0b2806b5 ML=0x0b2806b5 SL=0x0b260cd5
+   ML: bx	lr ; movs	r0, #0 ; bx	lr ; bmi.n	b280666 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38d28be
+slot[118] +0x1d8 [DIFF_L] GL=0x0b280785 ML=0x0b280785 SL=0x0b260cfd
+   ML: bx	lr ; bmi.n	b280732 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38d298a> ; push	{r4, r5, r6, 
+slot[119] +0x1dc [DIFF_L] GL=0x0b2806b7 ML=0x0b2806b7 SL=0x0b260d19
+   ML: movs	r0, #0 ; bx	lr ; bmi.n	b280666 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38d28be> ; push
+slot[120] +0x1e0 [DIFF_L] GL=0x0b280ba7 ML=0x0b280ba7 SL=0x0b260d1b
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; vldr	s0, [r0, #172]	@ 0xac ; vcmp.f32	s0, #0.0 ; vmrs	APSR_nzcv, fp
+slot[121] +0x1e4 [DIFF_L] GL=0x0b27f30d ML=0x0b27f30d SL=0x0b260d1f
+   ML: movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #12 ; mov	fp, r1 ; ldrh	
+slot[122] +0x1e8 [DIFF_L] GL=0x0b27f62d ML=0x0b27f62d SL=0x0b260d35
+   ML: movs	r0, #1 ; bx	lr ; ldrd	r2, r3, [r0, #396]	@ 0x18c ; cmp	r2, r3 ; itt	ne ; addne.w	r0, r0, #396	@ 0x18c ; bne.w	ab2ed32 <Java_c
+slot[123] +0x1ec [DIFF_L] GL=0x0b280e79 ML=0x0b2252db SL=0x0b260d4d
+   ML: push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; mov	r6, r0 ; mov	r0, r2 ; mov	r1, r3 ; mov	r4, r3 ; mov	r5, r
+slot[124] +0x1f0 [DIFF_L] GL=0x0b280e85 ML=0x0b280e85 SL=0x00000008
+   ML: movs	r0, #0 ; bx	lr ; ldr	r0, [pc, #4]	@ (b280e90 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x3
+slot[125] +0x1f4 [DIFF_L] GL=0x0b280e89 ML=0x0b22548d SL=0x0276ea01
+   ML: ldr	r0, [pc, #4]	@ (b225494 <Java_com_mojang_minecraftpe_AppExitInfoHelper_nativeSendApplicationExitInfo+0x38776ec>) ; add	r0, pc 
+slot[126] +0x1f8 [DIFF_L] GL=0x0b28173f ML=0x0b28173f SL=0x0d6d5960
+   ML: movs	r0, #0 ; bx	lr ; ldrb.w	r0, [r0, #186]	@ 0xba ; bx	lr ; ldrb.w	r0, [r0, #187]	@ 0xbb ; bx	lr ; movs	r0, #0 ; bx	lr ; adds	r1,
+slot[127] +0x1fc [DIFF_L] GL=0x0b281743 ML=0x0b281743 SL=0x00000008
+   ML: ldrb.w	r0, [r0, #186]	@ 0xba ; bx	lr ; ldrb.w	r0, [r0, #187]	@ 0xbb ; bx	lr ; movs	r0, #0 ; bx	lr ; adds	r1, #188	@ 0xbc ; vld1.32
+slot[128] +0x200 [DIFF_L] GL=0x0b281749 ML=0x0b281749 SL=0x0276eaed
+   ML: ldrb.w	r0, [r0, #187]	@ 0xbb ; bx	lr ; movs	r0, #0 ; bx	lr ; adds	r1, #188	@ 0xbc ; vld1.32	{d16-d17}, [r1] ; vst1.32	{d16-d17}, [
+slot[129] +0x204 [DIFF_L] GL=0x0b28174f ML=0x0b28174f SL=0x00000000
+   ML: movs	r0, #0 ; bx	lr ; adds	r1, #188	@ 0xbc ; vld1.32	{d16-d17}, [r1] ; vst1.32	{d16-d17}, [r0] ; bx	lr ; ldrb.w	r0, [r0, #208]	@ 0
+slot[130] +0x208 [DIFF_L] GL=0x0b281753 ML=0x0b281753 SL=0x0d9a32e8
+   ML: adds	r1, #188	@ 0xbc ; vld1.32	{d16-d17}, [r1] ; vst1.32	{d16-d17}, [r0] ; bx	lr ; ldrb.w	r0, [r0, #208]	@ 0xd0 ; bx	lr ; push	{r4
+slot[131] +0x20c [DIFF_L] GL=0x0b28163f ML=0x0b28163f SL=0x05caeb4d
+   ML: ldr.w	r0, [r0, #324]	@ 0x144 ; ldr	r0, [r0, #0] ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; mov	r4, r
+slot[132] +0x210 [DIFF_L] GL=0x0b27f291 ML=0x0b27f291 SL=0x0b260d59
+   ML: bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, fp} ; mov	r9, r0 ; ldr	r0, [r1, #0] ; mov	r6, r1 ; mov	r
+slot[133] +0x214 [DIFF_L] GL=0x0b27f625 ML=0x0b27f625 SL=0x0b260d5d
+   ML: bx	lr ; strd	r1, r2, [r0, #396]	@ 0x18c ; bx	lr ; movs	r0, #1 ; bx	lr ; ldrd	r2, r3, [r0, #396]	@ 0x18c ; cmp	r2, r3 ; itt	ne ; ad
+
+=== ALL BlockActorRenderer SUBCLASS VTABLES ===
+  24MovingBlockActorRenderer: vt=0x0d7942a0 slot3(render)=0x0699d791
+  18BlockActorRenderer: vt=0x0d6635e8 slot3(render)=0x05150ebd
+  22BellBlockActorRenderer: vt=0x0d794c70 slot3(render)=0x069c6cdd
