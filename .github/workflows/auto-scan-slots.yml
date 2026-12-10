@@ -1,0 +1,56 @@
+name: Auto-Scan v7 Vtable Slots
+on:
+  push:
+    paths: ['.github/workflows/auto-scan-slots.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - name: Diff LeavesBlock vs GlassBlock vtables
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full binutils-arm-linux-gnueabi
+          mkdir -p work && 7z x libminecraftpe.7z.001 -owork -y >/dev/null
+          python3 - << 'PYEOF' > v7_slots.txt
+          import re, struct, subprocess, pathlib
+          so = pathlib.Path("work/libminecraftpe.so").read_bytes()
+          ph = subprocess.check_output(["arm-linux-gnueabi-readelf", "-Wl", "work/libminecraftpe.so"], text=True, errors="ignore")
+          loads = [(int(a,16), int(b,16), int(c,16)) for a,b,c in re.findall(r"LOAD\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x[0-9a-f]+\s+0x([0-9a-f]+)", ph)]
+          off2va = lambda off: next((v+(off-o) for o,v,sz in loads if o<=off<o+sz), None)
+          va2off = lambda va: next((o+(va-v) for o,v,sz in loads if v<=va<v+sz), None)
+          vts = {}
+          for m in re.finditer(rb"\x00(\d+[A-Za-z0-9_]*(?:Leaves|Leaf|BlockLegacy|BlockType|BlockActorRender)[A-Za-z0-9_]*)\x00", so):
+              nm = m.group(1).decode("ascii", "ignore")
+              if len(nm) > 55 or nm in vts: continue
+              nva = off2va(m.start()+1)
+              if not nva: continue
+              for tr in [x.start() for x in re.finditer(re.escape(struct.pack("<I", nva)), so)][:2]:
+                  tva = off2va(tr-4)
+                  if not tva: continue
+                  for vr in [x.start() for x in re.finditer(re.escape(struct.pack("<I", tva)), so)]:
+                      vva = off2va(vr+4)
+                      if vva and 0x0d5e0000 <= vva <= 0x0db00000:
+                          vts[nm] = (vva, vr+4); print(f"{nm}: vt=0x{vva:08x}"); break
+          lk = next((k for k in sorted(vts) if "LeavesBlock" in k or "LeafBlock" in k), None)
+          print(f"\nDIFF Glass(0x0d9973fc) vs {lk}:")
+          if lk:
+              gs = struct.unpack_from("<140I", so, va2off(0x0d9973fc))
+              ls = struct.unpack_from("<140I", so, vts[lk][1])
+              diffs = [(i, gs[i], ls[i]) for i in range(140) if gs[i] and ls[i] and gs[i] != ls[i]]
+              for i, g, l in diffs[:28]:
+                  print(f"slot[{i:3d}] +0x{i*4:03x}: G=0x{g:08x} L=0x{l:08x}")
+              for i, g, l in diffs[2:14]:
+                  d = subprocess.check_output(["arm-linux-gnueabi-objdump","-d","-M","force-thumb",f"--start-address=0x{l&~1:x}",f"--stop-address=0x{(l&~1)+20:x}","work/libminecraftpe.so"], text=True, errors="ignore")
+                  ins = " ; ".join(ln.split("\t",2)[-1].strip() for ln in d.splitlines() if re.match(r"^\s*[0-9a-f]+:", ln))[:120]
+                  print(f"  L[{i}] 0x{l:08x}: {ins}")
+          PYEOF
+      - name: Push v7_slots.txt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add v7_slots.txt && git commit -m "Add v7_slots.txt" || exit 0
+          git push
