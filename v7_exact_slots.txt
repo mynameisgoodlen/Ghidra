@@ -1,0 +1,26 @@
+=== DIFF: BlockType vs Glass vs MangroveLeaves vs SeasonsLeaves ===
+
+=== BlockActorRenderer (0x0d6635e8) vs Bell (0x0d794c70) ===
+slot[0] +0x00: Base=0x00000008 Bell=0x069ca745 | push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	fp, [sp, #-4]! ; mov	r4, r0 ; ldr	r0, [pc, #196]	@ (69ca814 <_ZdlPvSt11align_val_t+0xa26
+slot[1] +0x04: Base=0x01d46d53 Bell=0x069ca81d | push	{r7, lr} ; mov	r7, sp ; bl	69ca744 <_ZdlPvSt11align_val_t+0xa269bc> ; ldmia.w	sp!, {r7, lr} ; b.w	6786908 <_ZdlPvSt11align_val_t+0x7e2b
+slot[2] +0x08: Base=0x0d7d6e48 Bell=0x06c9c271 | push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl} ; vpush	{d8} ; mov	sl, r0 ; mov	r0, r2 ; movs	r1, #2 ; mov	r5, r2 ; bl
+slot[3] +0x0c: Base=0x05150ebd Bell=0x069c6cdd | push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #4 ; vpush	{d8-d10} ; sub	sp, #136	@ 0x88 ; mov	r9, r0 ;
+slot[4] +0x10: Base=0x05150ec3 Bell=0x069c9bc3 | bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #4 ; vpush	{d8-d11} ; sub	sp, #128	@ 0x80 ; mov	
+slot[5] +0x14: Base=0x05150ec9 Bell=0x069c9bc5 | push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #4 ; vpush	{d8-d11} ; sub	sp, #128	@ 0x80 ; mov	r4, r0 ;
+slot[6] +0x18: Base=0x0515ebe1 Bell=0x00000008 | 
+slot[7] +0x1c: Base=0x0515ebe3 Bell=0x021143c4 | 
+slot[8] +0x20: Base=0x0515ebe9 Bell=0x0d7955cc | 
+slot[9] +0x24: Base=0x0515ec23 Bell=0x00000000 | 
+
+=== BlockGraphics (0x0d7962a8) ===
+slot[0] +0x00: 0x06a65dc1 | push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; mov	r4, r0 ; ldr	r0, [pc, #64]	@ (6a65e08 <_ZdlPvSt11align_val_t+0xac2080>) ; ldr	r5, [r4, #60]	@ 0
+slot[1] +0x04: 0x06a65e0d | push	{r4, r5, r7, lr} ; add	r7, sp, #8 ; mov	r4, r0 ; ldr	r0, [pc, #72]	@ (6a65e5c <_ZdlPvSt11align_val_t+0xac20d4>) ; ldr	r5, [r4, #60]	@ 0
+slot[2] +0x08: 0x06a66645 | mov.w	r0, #4294967295	@ 0xffffffff ; bx	lr ; mov.w	r0, #4294967295	@ 0xffffffff ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; 
+slot[3] +0x0c: 0x06a6664b | mov.w	r0, #4294967295	@ 0xffffffff ; bx	lr ; movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp}
+slot[4] +0x10: 0x06a66651 | movs	r0, #0 ; bx	lr ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; stmdb	sp!, {r8, r9, sl, fp} ; sub	sp, #188	@ 0xbc ; mov	sl, r0 ; ldr	r0,
+slot[5] +0x14: 0x06a67361 | push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; mov	r4, r0 ; ldr	r0, [r0, #4] ; mov	r8, r2 ; movs	r2, #32 ; movs	r3, #0
+slot[6] +0x18: 0x06a67719 | ldr	r0, [r0, #4] ; b.w	7431c22 <_ZdlPvSt11align_val_t+0x148de9a> ; ldr	r0, [r0, #4] ; b.w	7431c22 <_ZdlPvSt11align_val_t+0x148de9a> ; movs	r
+slot[7] +0x1c: 0x06a67725 | movs	r0, #0 ; bx	lr ; ldr	r1, [r0, #8] ; movs	r0, #1 ; sub.w	r2, r1, #84	@ 0x54 ; cmp	r2, #67	@ 0x43 ; bhi.w	6a67780 <_ZdlPvSt11align_val_t+
+slot[8] +0x20: 0x06a6654d | push	{r4, r6, r7, lr} ; add	r7, sp, #8 ; sub	sp, #16 ; ldr	r3, [pc, #216]	@ (6a6662c <_ZdlPvSt11align_val_t+0xac28a4>) ; add	r3, pc ; ldr	r3
+slot[9] +0x24: 0x06a6735b | adds	r0, #36	@ 0x24 ; b.w	678b2a8 <_ZdlPvSt11align_val_t+0x7e7520> ; push	{r4, r5, r6, r7, lr} ; add	r7, sp, #12 ; str.w	r8, [sp, #-4]! ; mo
+slot[10] +0x28: 0x06a67355 | adds	r0, #36	@ 0x24 ; b.w	678b29c <_ZdlPvSt11align_val_t+0x7e7514> ; adds	r0, #36	@ 0x24 ; b.w	678b2a8 <_ZdlPvSt11align_val_t+0x7e7520> ; pu
