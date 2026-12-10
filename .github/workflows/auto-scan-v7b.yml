@@ -1,0 +1,57 @@
+name: Auto-Scan v7b Exact Vtable Slots
+on:
+  push:
+    paths: ['.github/workflows/auto-scan-v7b.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - name: Exact vtable diff and disassembly
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full binutils-arm-linux-gnueabi
+          mkdir -p work && 7z x libminecraftpe.7z.001 -owork -y >/dev/null
+          python3 - << 'PYEOF' > v7_exact_slots.txt
+          import re, struct, subprocess, pathlib
+          so = pathlib.Path("work/libminecraftpe.so").read_bytes()
+          ph = subprocess.check_output(["arm-linux-gnueabi-readelf", "-Wl", "work/libminecraftpe.so"], text=True, errors="ignore")
+          loads = [(int(a,16), int(b,16), int(c,16)) for a,b,c in re.findall(r"LOAD\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x[0-9a-f]+\s+0x([0-9a-f]+)", ph)]
+          va2off = lambda va: next((o+(va-v) for o,v,sz in loads if v<=va<v+sz), None)
+          def dis(va, n=28):
+              a = va & ~1
+              d = subprocess.check_output(["arm-linux-gnueabi-objdump","-d","-M","force-thumb",f"--start-address=0x{a:x}",f"--stop-address=0x{a+n:x}","work/libminecraftpe.so"], text=True, errors="ignore")
+              return " ; ".join(ln.split("\t",2)[-1].strip() for ln in d.splitlines() if re.match(r"^\s*[0-9a-f]+:", ln))[:140]
+          bt = struct.unpack_from("<180I", so, va2off(0x0d69d76c))
+          gl = struct.unpack_from("<180I", so, va2off(0x0d9973fc))
+          ml = struct.unpack_from("<180I", so, va2off(0x0d991c70))
+          sl = struct.unpack_from("<180I", so, va2off(0x0d9a30b8))
+          print("=== DIFF: BlockType vs Glass vs MangroveLeaves vs SeasonsLeaves ===")
+          for i in range(2, 180):
+              if not (0x03800000 <= bt[i] <= 0x0d5e0000): break
+              if gl[i] != bt[i] or ml[i] != bt[i]:
+                  tag = "BOTH" if (gl[i] != bt[i] and ml[i] != bt[i]) else ("GLASS" if gl[i] != bt[i] else "LEAF")
+                  print(f"slot[{i:3d}] +0x{i*4:03x} [{tag:5s}] BT=0x{bt[i]:08x} GL=0x{gl[i]:08x} ML=0x{ml[i]:08x} SL=0x{sl[i]:08x}")
+                  if tag in ("BOTH", "LEAF"):
+                      print(f"   ML: {dis(ml[i], 32)}")
+          print("\n=== BlockActorRenderer (0x0d6635e8) vs Bell (0x0d794c70) ===")
+          ba = struct.unpack_from("<12I", so, va2off(0x0d6635e8))
+          be = struct.unpack_from("<12I", so, va2off(0x0d794c70))
+          for i in range(10):
+              if not (0x03800000 <= ba[i] <= 0x0d5e0000) and not (0x03800000 <= be[i] <= 0x0d5e0000): break
+              print(f"slot[{i}] +0x{i*4:02x}: Base=0x{ba[i]:08x} Bell=0x{be[i]:08x} | {dis(be[i], 24)}")
+          print("\n=== BlockGraphics (0x0d7962a8) ===")
+          bg = struct.unpack_from("<16I", so, va2off(0x0d7962a8))
+          for i in range(14):
+              if not (0x03800000 <= bg[i] <= 0x0d5e0000): break
+              print(f"slot[{i}] +0x{i*4:02x}: 0x{bg[i]:08x} | {dis(bg[i], 24)}")
+          PYEOF
+      - name: Push v7_exact_slots.txt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add v7_exact_slots.txt && git commit -m "Add v7_exact_slots.txt" || exit 0
+          git push
