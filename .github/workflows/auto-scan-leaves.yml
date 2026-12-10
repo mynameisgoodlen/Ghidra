@@ -1,0 +1,59 @@
+name: Auto-Scan v7 Leaves & BlockActor Vtables
+on:
+  push:
+    paths: ['.github/workflows/auto-scan-leaves.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - name: Scan LeavesBlock diff and BlockActorRenderer subclasses
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full binutils-arm-linux-gnueabi
+          mkdir -p work && 7z x libminecraftpe.7z.001 -owork -y >/dev/null
+          python3 - << 'PYEOF' > v7_leaves.txt
+          import re, struct, subprocess, pathlib
+          so = pathlib.Path("work/libminecraftpe.so").read_bytes()
+          ph = subprocess.check_output(["arm-linux-gnueabi-readelf", "-Wl", "work/libminecraftpe.so"], text=True, errors="ignore")
+          loads = [(int(a,16), int(b,16), int(c,16)) for a,b,c in re.findall(r"LOAD\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x[0-9a-f]+\s+0x([0-9a-f]+)", ph)]
+          off2va = lambda off: next((v+(off-o) for o,v,sz in loads if o<=off<o+sz), None)
+          va2off = lambda va: next((o+(va-v) for o,v,sz in loads if v<=va<v+sz), None)
+          def dis(va, n=28):
+              a = va & ~1
+              d = subprocess.check_output(["arm-linux-gnueabi-objdump","-d","-M","force-thumb",f"--start-address=0x{a:x}",f"--stop-address=0x{a+n:x}","work/libminecraftpe.so"], text=True, errors="ignore")
+              return " ; ".join(ln.split("\t",2)[-1].strip() for ln in d.splitlines() if re.match(r"^\s*[0-9a-f]+:", ln))[:130]
+          gl = struct.unpack_from("<180I", so, va2off(0x0d9973fc))
+          ml = struct.unpack_from("<180I", so, va2off(0x0d991c70))
+          sl = struct.unpack_from("<180I", so, va2off(0x0d9a30b8))
+          print("=== DIFF Glass(0x0d9973fc) vs MangroveLeaves(0x0d991c70) vs SeasonsLeaves(0x0d9a30b8) ===")
+          for i in range(2, 180):
+              if not (0x03800000 <= gl[i] <= 0x0d5e0000): break
+              if gl[i] != ml[i] or ml[i] != sl[i]:
+                  same_leaves = "SAME_L" if ml[i] == sl[i] else "DIFF_L"
+                  print(f"slot[{i:3d}] +0x{i*4:03x} [{same_leaves}] GL=0x{gl[i]:08x} ML=0x{ml[i]:08x} SL=0x{sl[i]:08x}")
+                  print(f"   ML: {dis(ml[i], 28)}")
+          print("\n=== ALL BlockActorRenderer SUBCLASS VTABLES ===")
+          for m in re.finditer(rb"\x00(\d+[A-Za-z0-9_]*BlockActorRenderer)\x00", so):
+              nm = m.group(1).decode("ascii", "ignore")
+              nva = off2va(m.start()+1)
+              if not nva: continue
+              for tr in [x.start() for x in re.finditer(re.escape(struct.pack("<I", nva)), so)][:2]:
+                  tva = off2va(tr-4)
+                  if not tva: continue
+                  for vr in [x.start() for x in re.finditer(re.escape(struct.pack("<I", tva)), so)]:
+                      vva = off2va(vr+4)
+                      if vva and 0x0d5e0000 <= vva <= 0x0db00000:
+                          s3 = struct.unpack_from("<I", so, vr+16)[0]
+                          print(f"  {nm}: vt=0x{vva:08x} slot3(render)=0x{s3:08x}")
+                          break
+          PYEOF
+      - name: Push v7_leaves.txt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add v7_leaves.txt && git commit -m "Add v7_leaves.txt" || exit 0
+          git push
