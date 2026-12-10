@@ -1,0 +1,35 @@
+name: Publish LeviFPSBoost v7 binary
+on:
+  push:
+    paths: ['.github/workflows/publish-v7.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - name: Build v7 and publish dist/libLeviFPSBoost.so
+        run: |
+          python3 - << 'EOF'
+          import re, pathlib, textwrap, subprocess
+          wf = pathlib.Path(".github/workflows/build-v7.yml").read_text()
+          m = re.search(r"python3 - << 'PYEOF'\n(.*?)\n[ \t]*PYEOF", wf, re.S)
+          assert m, "PYEOF not found"
+          script = textwrap.dedent(m.group(1))
+          pathlib.Path("run_v7_patch.py").write_text(script)
+          subprocess.check_call(["python3", "run_v7_patch.py"])
+          EOF
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)}"
+          CMAKE_DIR="$(cat .cmake_dir)"
+          cmake -S "$CMAKE_DIR" -B build -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-21 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/libLeviFPSBoost.so
+          mkdir -p dist && cp build/libLeviFPSBoost.so dist/libLeviFPSBoost.so
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/libLeviFPSBoost.so
+          git commit -m "Publish LeviFPSBoost v7 (armeabi-v7a)" || exit 0
+          git push
