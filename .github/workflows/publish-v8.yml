@@ -1,0 +1,45 @@
+name: Publish LeviFPSBoost v8
+on:
+  push:
+    paths: ['.github/workflows/publish-v8.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - name: Build and publish v8
+        run: |
+          python3 - << 'PYEOF'
+          import re, pathlib, textwrap
+          wf = pathlib.Path(".github/workflows/build-fps-mod.yml").read_text()
+          blocks = [(f, b) for _, f, b in re.findall(r"cat\s*<<\s*'?([A-Za-z0-9_]+)'?\s*>\s*([^\n]+)\n(.*?)\n[ \t]*\1(?=[ \t]*(?:\n|$))", wf, re.S)]
+          if not blocks:
+              blocks = [(f, b) for f, _, b in re.findall(r"cat\s*>\s*([^\s<]+)\s*<<\s*'?([A-Za-z0-9_]+)'?[ \t]*\n(.*?)\n[ \t]*\2(?=[ \t]*(?:\n|$))", wf, re.S)]
+          for rel, body in blocks:
+              p = pathlib.Path(rel.strip().strip('"').strip("'")); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(textwrap.dedent(body) + "\n")
+          src_p = next(pathlib.Path(".").rglob("fps_boost.cpp"))
+          pathlib.Path(".cmake_dir").write_text(str(next(pathlib.Path(".").rglob("CMakeLists.txt")).parent))
+          s = src_p.read_text().replace("#include <atomic>", "#include <atomic>\n#include <utility>", 1)
+          for g in ("g_stateSkipped","g_uniformSkipped","g_attribSkipped","g_drawCalls","g_discardsDone","g_flushSkipped","g_errSkipped","g_orphansDone"):
+              s = s.replace(f"{g}.fetch_add(1, std::memory_order_relaxed)", f"++tls_{g}").replace(f"{g}.exchange(0)", f"std::exchange(tls_{g}, 0)")
+          s = s.replace("namespace {\n", "namespace {\nstatic thread_local uint64_t tls_g_stateSkipped=0,tls_g_uniformSkipped=0,tls_g_attribSkipped=0,tls_g_drawCalls=0,tls_g_discardsDone=0,tls_g_flushSkipped=0,tls_g_errSkipped=0,tls_g_orphansDone=0;\n", 1)
+          cb = 'using FnSwappyStatsCap=void(*)(void*,void*);using FnSwappyCpuTrace=void(*)(void*);static FnSwappyStatsCap orig_swappy_statsCap=nullptr;static FnSwappyCpuTrace orig_swappy_cpuTrace=nullptr;static void hook_swappy_statsCap(void*,void*){}static void hook_swappy_cpuTrace(void*){}static void boost_render_thread_once(){if(tls_gl.renderThreadBoosted)return;tls_gl.renderThreadBoosted=true;if(setpriority(PRIO_PROCESS,0,-8)!=0)setpriority(PRIO_PROCESS,0,-4);}'
+          s, n1 = re.subn(r'static void boost_render_thread_once\(\) \{.*?\n\}', lambda m: cb, s, count=1, flags=re.S); assert n1 == 1
+          s = s.replace("LeviFPSBoost v2", "LeviFPSBoost v8 (Clean GLES+Swappy+PowerVR)")
+          ex = '    {"_ZN6swappy17FrameStatisticsGL7captureEPvS1_", reinterpret_cast<void*>(hook_swappy_statsCap), reinterpret_cast<void**>(&orig_swappy_statsCap), false},\n    {"_ZN6swappy9CPUTracer10startTraceEv", reinterpret_cast<void*>(hook_swappy_cpuTrace), reinterpret_cast<void**>(&orig_swappy_cpuTrace), false},\n'
+          s, n2 = re.subn(r'(static levi_hook::GotHookEntry g_hooks\[\] = \{\n)', lambda m: m.group(1) + ex, s, count=1); assert n2 == 1
+          s += '\nextern "C" __attribute__((visibility("default"))) void PLMod_Load(){start_mod_once();}\nextern "C" __attribute__((visibility("default"))) void LeviMod_Load(){start_mod_once();}\n'
+          src_p.write_text(s)
+          PYEOF
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)}"
+          cmake -S "$(cat .cmake_dir)" -B build -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-21 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/libLeviFPSBoost.so
+          mkdir -p dist && cp build/libLeviFPSBoost.so dist/libLeviFPSBoost-v8.so
+          git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/libLeviFPSBoost-v8.so && git commit -m "Publish LeviFPSBoost v8" || exit 0
+          git push
